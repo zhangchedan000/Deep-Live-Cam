@@ -44,9 +44,12 @@ $Wheels = Join-Path $Root "build\wheels"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path $PyDir, $Wheels | Out-Null
 
-Step "1/7 Building the insightface wheel (it ships no Windows wheels)"
+Step "1/7 Building the wheels that PyPI has no Windows build of"
 Run python @("-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel", "cython", "numpy")
 Run python @("-m", "pip", "wheel", "insightface==0.7.3", "--no-deps", "--no-build-isolation", "-w", $Wheels)
+# Same for the translator's protobuf3-to-dict (source only): the embedded
+# Python cannot run a source build, so build the wheel here.
+Run python @("-m", "pip", "wheel", "protobuf3-to-dict==0.1.5", "--no-deps", "-w", $Wheels)
 
 Step "2/7 Embeddable Python $PyVersion"
 $EmbedZip = Join-Path $Root "build\python-embed.zip"
