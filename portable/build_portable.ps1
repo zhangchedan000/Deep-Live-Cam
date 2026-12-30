@@ -1,0 +1,111 @@
+# Builds the Windows one-click portable package of Deep-Live-Cam.
+#
+# Runs on a Windows machine that has Python (same minor version as the
+# package will ship) and the MSVC build tools on PATH: a GitHub Actions
+# windows runner has both. Output: dist\DeepLiveCam, ready to zip.
+#
+#   powershell -ExecutionPolicy Bypass -File portable\build_portable.ps1
+
+param(
+    [string]$OutDir = "dist\DeepLiveCam",
+    [switch]$SkipModels
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest is very slow with the progress bar
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+
+function Step($text) { Write-Host "`n=== $text" -ForegroundColor Cyan }
+function Run {
+    param([string]$Exe, [string[]]$Arguments)
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments -join ' ') failed with exit code $LASTEXITCODE" }
+}
+
+$PyVersion = (& python -c "import platform; print(platform.python_version())").Trim()
+$PyTag = (& python -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}')").Trim()
+Write-Host "Build Python: $PyVersion"
+
+$Out = Join-Path $Root $OutDir
+$PyDir = Join-Path $Out "python"
+$Wheels = Join-Path $Root "build\wheels"
+if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
+New-Item -ItemType Directory -Force -Path $PyDir, $Wheels | Out-Null
+
+Step "1/7 Building the insightface wheel (it ships no Windows wheels)"
+Run python @("-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel", "cython", "numpy")
+Run python @("-m", "pip", "wheel", "insightface==0.7.3", "--no-deps", "--no-build-isolation", "-w", $Wheels)
+
+Step "2/7 Embeddable Python $PyVersion"
+$EmbedZip = Join-Path $Root "build\python-embed.zip"
+Invoke-WebRequest "https://www.python.org/ftp/python/$PyVersion/python-$PyVersion-embed-amd64.zip" -OutFile $EmbedZip
+Expand-Archive $EmbedZip -DestinationPath $PyDir -Force
+# The ._pth file fixes sys.path for the embedded interpreter: add
+# site-packages and the app folder (..), and enable "import site".
+$Pth = Join-Path $PyDir "python$PyTag._pth"
+@(
+    "python$PyTag.zip",
+    ".",
+    "Lib\site-packages",
+    "..",
+    "import site"
+) | Set-Content -Encoding ascii $Pth
+New-Item -ItemType Directory -Force -Path (Join-Path $PyDir "Lib\site-packages") | Out-Null
+$EmbedPy = Join-Path $PyDir "python.exe"
+
+Step "3/7 pip for the embedded Python"
+$GetPip = Join-Path $Root "build\get-pip.py"
+Invoke-WebRequest "https://bootstrap.pypa.io/get-pip.py" -OutFile $GetPip
+Run $EmbedPy @($GetPip, "--no-warn-script-location")
+
+Step "4/7 Dependencies (CUDA 13.2 runtime comes with the PyTorch wheel)"
+$PipArgs = @("-m", "pip", "install", "--no-cache-dir", "--no-warn-script-location", "--find-links", $Wheels)
+Run $EmbedPy ($PipArgs + @("-r", "requirements.txt"))
+Run $EmbedPy ($PipArgs + @("-r", "requirements-cuda.txt"))
+Run $EmbedPy ($PipArgs + @("pyvirtualcam"))
+Run $EmbedPy @("-m", "pip", "check")
+
+Step "5/7 App files"
+foreach ($item in @("run.py", "tkinter_fix.py", "modules", "locales", "LICENSE", "README.md")) {
+    Copy-Item -Recurse -Force (Join-Path $Root $item) $Out
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $Out "models") | Out-Null
+Copy-Item -Force (Join-Path $Root "portable\Start.bat") $Out
+# The guide has a Chinese file name: copy it by pattern so this script
+# stays ASCII and works under any PowerShell code page.
+Get-ChildItem (Join-Path $Root "portable") -Filter "*.txt" | Copy-Item -Destination $Out -Force
+Get-ChildItem -Recurse -Directory -Filter "__pycache__" $Out | Remove-Item -Recurse -Force
+
+Step "6/7 ffmpeg (only needed to process video files)"
+$FfZip = Join-Path $Root "build\ffmpeg.zip"
+Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $FfZip
+$FfDir = Join-Path $Root "build\ffmpeg"
+Expand-Archive $FfZip -DestinationPath $FfDir -Force
+Get-ChildItem -Recurse -Path $FfDir -Include "ffmpeg.exe", "ffprobe.exe" | Copy-Item -Destination $Out -Force
+
+if (-not $SkipModels) {
+    Step "7/7 Models (bundled so the first start needs no download)"
+    $Download = @"
+import os, sys
+sys.path.insert(0, r'$Out')
+from modules import model_downloader as md
+models = os.path.join(r'$Out', 'models')
+for name in ('inswapper_128_fp16.onnx', 'gfpgan-1024.onnx'):
+    assert md.ensure_model(name, dest_dir=models), name
+pack = os.path.join(models, 'buffalo_l')
+for name in [n for n in md.MODEL_SIZES if n.startswith('buffalo_l/')]:
+    assert md.ensure_model(name, quiet=True, dest_dir=pack), name
+print('models ok')
+"@
+    $Download | Set-Content -Encoding utf8 (Join-Path $Root "build\download_models.py")
+    Run $EmbedPy @((Join-Path $Root "build\download_models.py"))
+} else {
+    Step "7/7 Models skipped: the app downloads them on first start"
+}
+
+Step "Smoke test"
+Run $EmbedPy @("-c", "import cv2, insightface, onnxruntime, PySide6, pyvirtualcam, torch; print('imports ok', onnxruntime.get_available_providers())")
+
+$SizeGB = "{0:N2}" -f ((Get-ChildItem -Recurse $Out | Measure-Object Length -Sum).Sum / 1GB)
+Write-Host "`nDone: $Out ($SizeGB GB)" -ForegroundColor Green

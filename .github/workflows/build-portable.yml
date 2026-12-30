@@ -1,0 +1,59 @@
+name: build-portable
+
+# Builds the Windows one-click portable package (embedded Python, all
+# dependencies with the CUDA 13.2 runtime, models, ffmpeg, Start.bat).
+# Run it from the Actions tab: "build-portable" -> "Run workflow".
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Also publish the package as a GitHub Release"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "portable-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Build the portable folder
+        shell: pwsh
+        run: ./portable/build_portable.ps1 -OutDir dist/DeepLiveCam
+
+      - name: Pack into 1.9 GB volumes
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path upload | Out-Null
+          # Release assets are capped at 2 GB each, so split the archive.
+          7z a -t7z -mx=5 -v1900m upload/DeepLiveCam-portable-win64.7z ./dist/DeepLiveCam
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem upload | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeepLiveCam-portable-win64
+          path: upload/
+          compression-level: 0
+          retention-days: 7
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "portable-build-${{ github.run_number }}" }
+          gh release create $tag (Get-ChildItem upload/*).FullName --repo "${{ github.repository }}" --title "Deep-Live-Cam portable $tag" --notes "Windows 一键便携版。把所有 .7z.0xx 文件下载到同一个文件夹，用 7-Zip 解压 .001 那个，然后双击 Start.bat。详见包里的 使用说明.txt。"

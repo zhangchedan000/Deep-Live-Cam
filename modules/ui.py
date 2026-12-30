@@ -312,6 +312,8 @@ def save_switch_states():
         "forehead_height": modules.globals.forehead_height,
         "capture_resolution": list(modules.globals.capture_resolution),
         "det_size": modules.globals.det_size,
+        "virtual_camera": modules.globals.virtual_camera,
+        "source_path": modules.globals.source_path,
     }
     try:
         with open("switch_states.json", "w") as f:
@@ -358,6 +360,15 @@ def load_switch_states():
                 pass
         if state.get("det_size") in (160, 320, 640):
             modules.globals.det_size = int(state["det_size"])
+        modules.globals.virtual_camera = bool(state.get("virtual_camera", False))
+        # Reopen the last source face, so a daily live start is one click.
+        source = state.get("source_path")
+        if (
+            modules.globals.source_path is None
+            and isinstance(source, str)
+            and os.path.isfile(source)
+        ):
+            modules.globals.source_path = source
     except FileNotFoundError:
         pass
     except (OSError, json.JSONDecodeError):
@@ -553,6 +564,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._build_masking_card())
         layout.addWidget(self._build_action_card())
         layout.addWidget(self._build_camera_card())
+        self._restore_source_preview()
 
         self.statusBar().showMessage(_("Ready"))
         footer = QLabel("deeplivecam.net")
@@ -565,6 +577,19 @@ class MainWindow(QMainWindow):
         self.btn_destroy.setToolTip(_("Stop processing and close the application"))
         self.btn_destroy.clicked.connect(self.close)
         self.statusBar().addPermanentWidget(self.btn_destroy)
+
+    def _restore_source_preview(self) -> None:
+        """Show the source face restored from the last session, if any."""
+        global _RECENT_SOURCE_DIR
+        path = modules.globals.source_path
+        if not path:
+            return
+        try:
+            self.source_label.setPixmap(render_image_preview(path, THUMBNAIL_SIZE))
+        except (OSError, ValueError):
+            modules.globals.source_path = None
+            return
+        _RECENT_SOURCE_DIR = os.path.dirname(path)
 
     def _build_image_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -836,11 +861,20 @@ class MainWindow(QMainWindow):
             "Single-face mode only: not used with Many faces or Map faces.",
         )
         self.sw_show_fps = self._switch("show_fps", "Show FPS", "Display the frame rate in Live")
+        self.sw_virtual_camera = self._switch(
+            "virtual_camera", "Virtual camera output",
+            "Also send the swapped Live picture to the OBS Virtual Camera, so "
+            "TikTok LIVE Studio, Zoom or a browser can pick it as a webcam. "
+            "Needs OBS Studio 30 or later installed (it does not have to be "
+            "running; do not start OBS's own virtual camera at the same time). "
+            "Applies on next Live start.",
+        )
         toggles = QHBoxLayout()
         toggles.addWidget(self.sw_show_fps, 1)
         toggles.addWidget(self.sw_async_swap, 1)
         grid.addLayout(toggles, 2, 0, 1, 5)
-        grid.addWidget(self.btn_live, 3, 0, 1, 5)
+        grid.addWidget(self.sw_virtual_camera, 3, 0, 1, 5)
+        grid.addWidget(self.btn_live, 4, 0, 1, 5)
         grid.setColumnStretch(1, 2)
         grid.setColumnStretch(3, 1)
         return card
@@ -903,6 +937,7 @@ class MainWindow(QMainWindow):
         modules.globals.source_path = path
         _RECENT_SOURCE_DIR = os.path.dirname(path)
         self.source_label.setPixmap(pixmap)
+        save_switch_states()
 
     def _on_select_target(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(
@@ -1475,6 +1510,13 @@ class WebcamPreviewWindow(QWidget):
         self._capture_worker.start()
         self._processing_worker.start()
 
+        self._vcam = None
+        if modules.globals.virtual_camera:
+            from modules.virtual_camera import VirtualCameraOutput
+
+            self._vcam = VirtualCameraOutput(camera_fps)
+            self._vcam_reported = False
+
         # Poll at ~2x camera fps so we never block but also don't burn CPU.
         poll_ms = max(1, min(16, int(500 / max(camera_fps, 1))))
         self._timer = QTimer(self)
@@ -1489,8 +1531,26 @@ class WebcamPreviewWindow(QWidget):
             bgr_frame = self._processed_queue.get_nowait()
         except queue.Empty:
             return
+        if self._vcam is not None:
+            self._send_to_virtual_camera(bgr_frame)
         bgr_frame = fit_image_to_size(bgr_frame, self.width(), self.height())
         self._image_label.setPixmap(_bgr_to_qpixmap(bgr_frame))
+
+    def _send_to_virtual_camera(self, bgr_frame: np.ndarray) -> None:
+        ok = self._vcam.send(bgr_frame)
+        if self._vcam_reported:
+            return
+        self._vcam_reported = True
+        if ok:
+            device = self._vcam.device or "virtual camera"
+            print(f"[webcam] Sending live frames to {device}")
+            update_status(_("Virtual camera on:") + f" {device}")
+        else:
+            print(f"[webcam] Virtual camera unavailable: {self._vcam.error}")
+            update_status(
+                _("Virtual camera unavailable, is OBS Studio 30+ installed?")
+                + f" ({self._vcam.error})"
+            )
 
     def closeEvent(self, event) -> None:
         # __init__ can bail out before these exist (e.g. the camera fails to open),
@@ -1520,6 +1580,9 @@ class WebcamPreviewWindow(QWidget):
                     flush=True,
                 )
                 worker.wait()
+        vcam = getattr(self, "_vcam", None)
+        if vcam is not None:
+            vcam.close()
         # Only now: releasing the capture while the capture thread could still
         # be inside cap.read() is not safe.
         cap = getattr(self, "_cap", None)
