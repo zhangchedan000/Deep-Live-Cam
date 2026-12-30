@@ -2,7 +2,8 @@ name: build-portable
 
 # Builds the Windows one-click portable package (embedded Python, all
 # dependencies with the CUDA 13.2 runtime, models, ffmpeg, Start.bat).
-# Run it from the Actions tab: "build-portable" -> "Run workflow".
+# Run it from the Actions tab: "build-portable" -> "Run workflow" (once this
+# file is on the default branch), or push to the branch / a portable-v* tag.
 
 on:
   workflow_dispatch:
@@ -12,6 +13,9 @@ on:
         type: boolean
         default: false
   push:
+    # A push to this branch builds a test package (artifact only, no release).
+    branches:
+      - claude/portable-oneclick
     tags:
       - "portable-v*"
 
