@@ -46,7 +46,8 @@ jobs:
         shell: pwsh
         run: |
           $notes = git log -1 --format=%s
-          python portable/make_update.py dist/DeepLiveCam dist/upload "$notes"
+          # The app's own Python: the modules package needs cv2 to import.
+          dist/DeepLiveCam/python/python.exe portable/make_update.py dist/DeepLiveCam dist/upload "$notes"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Build the installer
