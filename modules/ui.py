@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -53,6 +54,7 @@ from PySide6.QtWidgets import (
 
 import modules.globals
 import modules.metadata
+from modules import live_assist
 from modules.capturer import get_video_frame, get_video_frame_total
 from modules.face_analyser import (
     add_blank_map,
@@ -313,6 +315,7 @@ def save_switch_states():
         "capture_resolution": list(modules.globals.capture_resolution),
         "det_size": modules.globals.det_size,
         "virtual_camera": modules.globals.virtual_camera,
+        "ai_label": modules.globals.ai_label,
         "source_path": modules.globals.source_path,
     }
     try:
@@ -361,6 +364,7 @@ def load_switch_states():
         if state.get("det_size") in (160, 320, 640):
             modules.globals.det_size = int(state["det_size"])
         modules.globals.virtual_camera = bool(state.get("virtual_camera", False))
+        modules.globals.ai_label = bool(state.get("ai_label", False))
         # Reopen the last source face, so a daily live start is one click.
         source = state.get("source_path")
         if (
@@ -559,12 +563,15 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(5)
         layout.addLayout(self._build_image_row(), 1)
+        # Live streaming comes first: it is what this build is used for.
+        layout.addWidget(self._build_assist_card())
+        layout.addWidget(self._build_camera_card())
         layout.addWidget(self._build_swapper_card())
         layout.addWidget(self._build_enhancer_card())
         layout.addWidget(self._build_masking_card())
         layout.addWidget(self._build_action_card())
-        layout.addWidget(self._build_camera_card())
         self._restore_source_preview()
+        self._refresh_face_library()
 
         self.statusBar().showMessage(_("Ready"))
         footer = QLabel("deeplivecam.net")
@@ -779,6 +786,116 @@ class MainWindow(QMainWindow):
         row.addWidget(self.btn_preview, 1)
         return card
 
+    def _build_assist_card(self) -> QGroupBox:
+        card = QGroupBox(_("Live Assistant"))
+        grid = QGridLayout(card)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+
+        grid.addWidget(QLabel(_("Face library:")), 0, 0)
+        self.cb_faces = _ComboBox()
+        self.cb_faces.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.cb_faces.setToolTip(_(
+            "Faces saved in the faces folder. Pick one to use it as the source face."
+        ))
+        self.cb_faces.activated.connect(self._on_face_library_pick)
+        grid.addWidget(self.cb_faces, 0, 1, 1, 2)
+        self.btn_add_face = QPushButton(_("Save face"))
+        self.btn_add_face.setToolTip(_("Save the current source face to the face library"))
+        self.btn_add_face.clicked.connect(self._on_add_face)
+        grid.addWidget(self.btn_add_face, 0, 3)
+        self.btn_faces_folder = QPushButton("📁")
+        self.btn_faces_folder.setObjectName("icon")
+        self.btn_faces_folder.setFixedSize(36, 30)
+        self.btn_faces_folder.setToolTip(_("Open the face library folder"))
+        self.btn_faces_folder.clicked.connect(self._on_open_faces_folder)
+        grid.addWidget(self.btn_faces_folder, 0, 4)
+
+        grid.addWidget(QLabel(_("Preset:")), 1, 0)
+        self.cb_preset = _ComboBox()
+        self.cb_preset.addItem(_("Choose a preset..."), "")
+        for preset in live_assist.PRESETS:
+            self.cb_preset.addItem(_(preset.name), preset.name)
+            self.cb_preset.setItemData(
+                self.cb_preset.count() - 1, _(preset.description), Qt.ItemDataRole.ToolTipRole
+            )
+        self.cb_preset.setToolTip(_(
+            "Sets resolution, detection size and enhancer in one go. "
+            "Applies on next Live start."
+        ))
+        self.cb_preset.activated.connect(self._on_preset_pick)
+        grid.addWidget(self.cb_preset, 1, 1, 1, 4)
+
+        self.sw_ai_label = self._switch(
+            "ai_label", "AI label on stream",
+            "Show a small \"AI Avatar\" label in the top-left corner of the Live "
+            "picture and the virtual camera. TikTok asks for realistic AI "
+            "content to be disclosed.",
+        )
+        grid.addWidget(self.sw_ai_label, 2, 0, 1, 5)
+        grid.setColumnStretch(1, 1)
+        return card
+
+    def _refresh_face_library(self) -> None:
+        current = modules.globals.source_path
+        self.cb_faces.clear()
+        faces = live_assist.list_faces()
+        if not faces:
+            self.cb_faces.addItem(_("Empty: select a face, then Save face"), "")
+            self.cb_faces.setEnabled(False)
+            return
+        self.cb_faces.setEnabled(True)
+        self.cb_faces.addItem(_("Pick a saved face..."), "")
+        for path in faces:
+            self.cb_faces.addItem(os.path.splitext(os.path.basename(path))[0], path)
+        for i in range(self.cb_faces.count()):
+            data = self.cb_faces.itemData(i)
+            if data and current and os.path.abspath(data) == os.path.abspath(current):
+                self.cb_faces.setCurrentIndex(i)
+                break
+
+    def _on_face_library_pick(self, index: int) -> None:
+        path = self.cb_faces.itemData(index)
+        if path:
+            self._load_source(path)
+
+    def _on_add_face(self) -> None:
+        path = modules.globals.source_path
+        if not path or not os.path.isfile(path):
+            update_status("Please select a source image first")
+            return
+        try:
+            saved = live_assist.add_face(path)
+        except OSError as exc:
+            self.set_status(_("Could not save the face:") + f" {exc}")
+            return
+        modules.globals.source_path = saved
+        save_switch_states()
+        self._refresh_face_library()
+        self.set_status(_("Saved to face library:") + f" {os.path.basename(saved)}")
+
+    def _on_open_faces_folder(self) -> None:
+        os.makedirs(live_assist.FACES_DIR, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(live_assist.FACES_DIR)  # type: ignore[attr-defined]
+        else:
+            webbrowser.open("file://" + live_assist.FACES_DIR)
+
+    def _on_preset_pick(self, index: int) -> None:
+        preset = live_assist.find_preset(self.cb_preset.itemData(index) or "")
+        if preset is None:
+            return
+        res_idx = next(
+            (i for i, (_l, wh) in enumerate(self._resolution_options) if wh == preset.resolution),
+            None,
+        )
+        if res_idx is not None:
+            self.cb_resolution.setCurrentIndex(res_idx)
+        if preset.det_size in self._det_size_options:
+            self.cb_det_size.setCurrentIndex(self._det_size_options.index(preset.det_size))
+        self.cb_enhancer.setCurrentText(preset.enhancer)
+        self.set_status(_("Preset applied (next Live start):") + f" {_(preset.name)}")
+
     def _build_camera_card(self) -> QGroupBox:
         card = QGroupBox(_("Live Settings"))
         grid = QGridLayout(card)
@@ -938,6 +1055,8 @@ class MainWindow(QMainWindow):
         _RECENT_SOURCE_DIR = os.path.dirname(path)
         self.source_label.setPixmap(pixmap)
         save_switch_states()
+        if hasattr(self, "cb_faces"):
+            self._refresh_face_library()
 
     def _on_select_target(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(
@@ -1531,6 +1650,8 @@ class WebcamPreviewWindow(QWidget):
             bgr_frame = self._processed_queue.get_nowait()
         except queue.Empty:
             return
+        if modules.globals.ai_label:
+            bgr_frame = live_assist.draw_ai_label(bgr_frame)
         if self._vcam is not None:
             self._send_to_virtual_camera(bgr_frame)
         bgr_frame = fit_image_to_size(bgr_frame, self.width(), self.height())
@@ -1550,6 +1671,18 @@ class WebcamPreviewWindow(QWidget):
             update_status(
                 _("Virtual camera unavailable, is OBS Studio 30+ installed?")
                 + f" ({self._vcam.error})"
+            )
+            _show_notice(
+                self,
+                _("Virtual camera unavailable"),
+                _(
+                    "The swapped picture could not be sent to the OBS Virtual "
+                    "Camera. Install OBS Studio 30 or later from "
+                    "<a href=\"https://obsproject.com/\">obsproject.com</a> "
+                    "(it does not have to be running), restart the computer, "
+                    "and make sure OBS's own virtual camera is stopped. "
+                    "Live preview keeps working meanwhile."
+                ),
             )
 
     def closeEvent(self, event) -> None:
@@ -1595,6 +1728,34 @@ class WebcamPreviewWindow(QWidget):
         if _WEBCAM_PREVIEW is self:
             _WEBCAM_PREVIEW = None
         event.accept()
+
+
+def _show_notice(parent: Optional[QWidget], title: str, html: str) -> None:
+    """A non-blocking warning box with clickable links."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(title)
+    box.setTextFormat(Qt.TextFormat.RichText)
+    box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+    box.setText(html)
+    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    box.show()
+
+
+def _check_gpu(parent: QWidget) -> None:
+    if live_assist.gpu_problem() is None:
+        return
+    _show_notice(
+        parent,
+        _("Graphics card not in use"),
+        _(
+            "No NVIDIA GPU answered, so face swapping runs on the CPU and "
+            "Live will be very slow. Install the latest NVIDIA driver from "
+            "<a href=\"https://www.nvidia.com/drivers/\">nvidia.com/drivers</a> "
+            "(it must support CUDA 13.2), restart the computer and open the "
+            "app again."
+        ),
+    )
 
 
 def _open_webcam_preview(camera_index: CameraIndex) -> None:
@@ -1890,5 +2051,6 @@ def init(
 
     # Route status updates onto the UI thread regardless of caller.
     _BRIDGE.statusChanged.connect(_MAIN.set_status)
+    QTimer.singleShot(800, lambda: _check_gpu(_MAIN))
 
     return _Window(_APP, _MAIN)
