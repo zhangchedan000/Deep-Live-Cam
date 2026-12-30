@@ -119,7 +119,7 @@
     "Sets resolution, detection size and enhancer in one go. Applies on next Live start.": "一次设好分辨率、检测尺寸和画质增强，下次开始实时换脸时生效。",
     "AI label on stream": "画面显示 AI 标注",
     "Show a small \"AI Avatar\" label in the top-left corner of the Live picture and the virtual camera. TikTok asks for realistic AI content to be disclosed.": "在实时画面和虚拟摄像头画面左上角显示一个小的 “AI Avatar” 标注。TikTok 要求逼真的 AI 内容必须标注，建议打开。",
-    "Empty: select a face, then Save face": "还没有人脸：先选择人脸，再点“存入人脸库”",
+    "Empty: select a face, then Save face": "还没有保存的人脸",
     "Pick a saved face...": "选择已保存的人脸...",
     "Could not save the face:": "保存人脸失败：",
     "Saved to face library:": "已存入人脸库：",
