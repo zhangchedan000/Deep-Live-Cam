@@ -67,7 +67,9 @@ class Preset:
     description: str
 
 
-# Tuned for an RTX 3080 Ti class GPU and a USB webcam.
+# Measured on an RTX 3080 Ti with a 30 fps feed through the live pipeline:
+# Fast 29.8 fps, Smooth 29.7 fps, Smooth + GPEN-256 21.5 fps,
+# + GFPGAN 13.7 fps, + GPEN-512 8.0 fps. HD therefore uses GPEN-256.
 PRESETS: Sequence[Preset] = (
     Preset(
         "Fast", (960, 540), 320, "None",
@@ -76,13 +78,14 @@ PRESETS: Sequence[Preset] = (
     ),
     Preset(
         "Smooth (recommended)", (1280, 720), 640, "None",
-        "1280x720, no enhancer: 25-30 fps on an RTX 3080 Ti, enough for a "
-        "TikTok LIVE picture.",
+        "1280x720, no enhancer: keeps up with a 30 fps webcam on an RTX "
+        "3080 Ti. The best choice for TikTok LIVE.",
     ),
     Preset(
-        "HD", (1280, 720), 640, "GFPGAN",
-        "1280x720 with the GFPGAN enhancer: a sharper face, but the frame "
-        "rate can drop below 25 fps. Go back to Smooth if Live stutters.",
+        "HD", (1280, 720), 640, "GPEN-256",
+        "1280x720 with the GPEN-256 enhancer: a sharper face at about "
+        "20 fps on an RTX 3080 Ti, a little less fluid. GFPGAN and "
+        "GPEN-512 are sharper still but too slow for live (8-14 fps).",
     ),
 )
 

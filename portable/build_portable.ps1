@@ -91,7 +91,7 @@ import os, sys
 sys.path.insert(0, r'$Out')
 from modules import model_downloader as md
 models = os.path.join(r'$Out', 'models')
-for name in ('inswapper_128_fp16.onnx', 'gfpgan-1024.onnx'):
+for name in ('inswapper_128_fp16.onnx', 'gfpgan-1024.onnx', 'GPEN-BFR-256.onnx'):
     assert md.ensure_model(name, dest_dir=models), name
 pack = os.path.join(models, 'buffalo_l')
 for name in [n for n in md.MODEL_SIZES if n.startswith('buffalo_l/')]:

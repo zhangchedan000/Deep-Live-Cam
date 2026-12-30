@@ -75,7 +75,7 @@
     "Face Swapper": "换脸",
     "Manually assign which source face maps to which target face": "手动指定哪张源脸换到哪张目标脸",
     "Model": "模型",
-    "Select a face enhancement model (None = no enhancement)": "选择画质增强模型（None = 不增强，最流畅）",
+    "Select a face enhancement model (None = no enhancement)": "选择画质增强模型（None = 不增强，最流畅；直播推荐 None 或 GPEN-256）",
     "Face Masking": "脸部遮罩",
     "Video Swapping": "视频换脸",
     "Begin processing the target image/video with selected face": "用选好的脸处理目标图片或视频",
@@ -114,8 +114,6 @@
     "Smooth (recommended)": "流畅（推荐）",
     "HD": "高清",
     "960x540, light face detection, no enhancer: the steadiest frame rate, for weaker GPUs or a busy PC.": "960x540、轻量人脸检测、不开画质增强：帧率最稳，适合显卡较弱或电脑同时开了很多软件。",
-    "1280x720, no enhancer: 25-30 fps on an RTX 3080 Ti, enough for a TikTok LIVE picture.": "1280x720、不开画质增强：3080 Ti 上约 25～30 帧，TikTok 直播画面够用。",
-    "1280x720 with the GFPGAN enhancer: a sharper face, but the frame rate can drop below 25 fps. Go back to Smooth if Live stutters.": "1280x720 + GFPGAN 画质增强：脸更清晰，但帧率可能低于 25。直播卡顿就切回“流畅”。",
     "Sets resolution, detection size and enhancer in one go. Applies on next Live start.": "一次设好分辨率、检测尺寸和画质增强，下次开始实时换脸时生效。",
     "AI label on stream": "画面显示 AI 标注",
     "Show a small \"AI Avatar\" label in the top-left corner of the Live picture and the virtual camera. TikTok asks for realistic AI content to be disclosed.": "在实时画面和虚拟摄像头画面左上角显示一个小的 “AI Avatar” 标注。TikTok 要求逼真的 AI 内容必须标注，建议打开。",
@@ -127,5 +125,7 @@
     "Virtual camera unavailable": "虚拟摄像头不可用",
     "The swapped picture could not be sent to the OBS Virtual Camera. Install OBS Studio 30 or later from <a href=\"https://obsproject.com/\">obsproject.com</a> (it does not have to be running), restart the computer, and make sure OBS's own virtual camera is stopped. Live preview keeps working meanwhile.": "换脸画面没能送到 OBS 虚拟摄像头。<br><br>请从 <a href=\"https://obsproject.com/\">obsproject.com</a> 安装 OBS Studio 30 或更新版本（装好就行，不用打开），然后重启电脑；如果 OBS 正开着自己的“虚拟摄像头”，请先停掉它。<br><br>在此期间实时预览照常可用。",
     "Graphics card not in use": "显卡没有用上",
-    "No NVIDIA GPU answered, so face swapping runs on the CPU and Live will be very slow. Install the latest NVIDIA driver from <a href=\"https://www.nvidia.com/drivers/\">nvidia.com/drivers</a> (it must support CUDA 13.2), restart the computer and open the app again.": "没检测到可用的 NVIDIA 显卡，换脸会用 CPU 运行，实时画面会非常卡。<br><br>请到 <a href=\"https://www.nvidia.cn/drivers/\">NVIDIA 官网</a> 安装最新显卡驱动（需要支持 CUDA 13.2），重启电脑后再打开软件。"
+    "No NVIDIA GPU answered, so face swapping runs on the CPU and Live will be very slow. Install the latest NVIDIA driver from <a href=\"https://www.nvidia.com/drivers/\">nvidia.com/drivers</a> (it must support CUDA 13.2), restart the computer and open the app again.": "没检测到可用的 NVIDIA 显卡，换脸会用 CPU 运行，实时画面会非常卡。<br><br>请到 <a href=\"https://www.nvidia.cn/drivers/\">NVIDIA 官网</a> 安装最新显卡驱动（需要支持 CUDA 13.2），重启电脑后再打开软件。",
+    "1280x720, no enhancer: keeps up with a 30 fps webcam on an RTX 3080 Ti. The best choice for TikTok LIVE.": "1280x720、不开画质增强：3080 Ti 实测能跑满 30 帧，直播首选。",
+    "1280x720 with the GPEN-256 enhancer: a sharper face at about 20 fps on an RTX 3080 Ti, a little less fluid. GFPGAN and GPEN-512 are sharper still but too slow for live (8-14 fps).": "1280x720 + GPEN-256 画质增强：脸更清晰，3080 Ti 实测约 20 帧，流畅度稍差。GFPGAN、GPEN-512 更清晰但只有 8～14 帧，不适合直播。"
 }
