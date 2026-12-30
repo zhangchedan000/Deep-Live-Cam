@@ -11,6 +11,8 @@ import sys
 import tempfile
 import traceback
 
+for stream in (sys.stdout, sys.stderr):  # a CI console may not take Chinese
+    stream.reconfigure(errors="backslashreplace")
 app_dir = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.getcwd())
 sys.path.insert(0, app_dir)
 os.chdir(app_dir)

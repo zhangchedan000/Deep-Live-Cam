@@ -23,6 +23,13 @@ def setup_windowed_logging() -> None:
     unexpected error in a dialog instead of vanishing silently."""
     global _log_file
     if sys.stdout is not None and sys.stderr is not None:
+        # A console (Start.bat) on a non-UTF-8 code page must not crash on a
+        # Chinese status message.
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(errors="backslashreplace")
+            except (AttributeError, ValueError):
+                pass
         return
     folder = appdata.log_dir()
     current = os.path.join(folder, LOG_NAME)
