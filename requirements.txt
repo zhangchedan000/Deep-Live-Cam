@@ -17,3 +17,10 @@ onnxruntime-gpu==1.30.0; sys_platform != 'darwin'
 opennsfw2==0.18.0
 keras>=3.0.0
 protobuf>=6.33.5,<8
+
+# Live translator (live_translator/)
+websockets>=14
+sounddevice>=0.4.6
+httpx>=0.28.1
+TikTokLive==7.0.1
+azure-cognitiveservices-speech>=1.40

@@ -48,13 +48,15 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 import modules.globals
 import modules.metadata
-from modules import live_assist
+from modules import app_settings, appdata, live_assist
 from modules.capturer import get_video_frame, get_video_frame_total
 from modules.face_analyser import (
     add_blank_map,
@@ -112,19 +114,19 @@ THUMBNAIL_SIZE = (640, 640)
 
 QSS = """
 QWidget {
-    color: #e4e4ef;
+    color: #e8eaf1;
     font-family: "Segoe UI", "Noto Sans", Arial, sans-serif;
     font-size: 12px;
 }
 QMainWindow, QDialog, QWidget#simple, QWidget#mapper, QScrollArea, QStatusBar, QWidget#preview {
-    background-color: #1e1e2e;
+    background-color: #12141a;
 }
 QGroupBox {
-    border: 1px solid #3a3a52;
+    border: 1px solid #313647;
     border-radius: 6px;
     margin-top: 9px;
     padding-top: 4px;
-    color: #7a9fff;
+    color: #5b8cff;
     font-weight: 600;
 }
 QGroupBox::title {
@@ -132,61 +134,82 @@ QGroupBox::title {
     subcontrol-position: top left;
     left: 8px;
     padding: 0 5px;
-    color: #91afff;
+    color: #7aa2ff;
 }
 QPushButton, QComboBox, QComboBox QAbstractItemView, QToolTip {
-    background-color: #242438;
-    selection-background-color: #364a82;
-    border: 1px solid #3a3a52;
+    background-color: #242836;
+    selection-background-color: #2f4a8a;
+    border: 1px solid #313647;
     border-radius: 4px;
     padding: 4px 8px;
 }
 QPushButton, QComboBox { min-height: 20px; }
-QPushButton:hover, QComboBox:hover { border-color: #5a5a7a; background-color: #2e2e42; }
-QPushButton:focus, QComboBox:focus, QSlider:focus { border: 1px solid #7a9fff; }
-QPushButton:pressed { background-color: #364a82; }
+QPushButton:hover, QComboBox:hover { border-color: #5a5a7a; background-color: #2b3040; }
+QPushButton:focus, QComboBox:focus, QSlider:focus { border: 1px solid #5b8cff; }
+QPushButton:pressed { background-color: #2f4a8a; }
 QPushButton#primary { background-color: #4caf50; color: #101b11; font-weight: bold; }
 QPushButton#primary:hover { background-color: #66c66a; }
 QPushButton#primary:pressed { background-color: #409a44; }
-QPushButton#exit { background: transparent; border: none; color: #b7bdd6; padding: 0 6px; }
+QPushButton#exit { background: transparent; border: none; color: #b9c0d3; padding: 0 6px; }
 QPushButton#exit:hover { color: #ffaaa5; background: #392735; }
 QPushButton#icon { font-size: 17px; padding: 0; }
 QPushButton:disabled, QPushButton#primary:disabled, QComboBox:disabled {
-    color: #a5aac0;
-    background: #2e2e42;
+    color: #8f97aa;
+    background: #2b3040;
 }
 QCheckBox { spacing: 7px; color: #eef2ff; }
 QCheckBox::indicator { width: 16px; height: 16px; }
 QCheckBox::indicator:unchecked {
     width: 14px; height: 14px;
     background: #1b2030;
-    border: 1px solid #acc2ff;
+    border: 1px solid #a9c0ff;
     border-radius: 2px;
 }
-QCheckBox::indicator:unchecked:hover { background: #364a82; }
+QCheckBox::indicator:unchecked:hover { background: #2f4a8a; }
 QSlider:horizontal { min-height: 18px; border: 1px solid transparent; }
-QSlider::groove:horizontal { height: 4px; background: #3a3a52; border-radius: 2px; }
+QSlider::groove:horizontal { height: 4px; background: #313647; border-radius: 2px; }
 QSlider::handle:horizontal {
-    background: #7a9fff;
+    background: #5b8cff;
     width: 12px;
     margin: -4px 0;
     border-radius: 6px;
 }
-QSlider::sub-page:horizontal { background: #7a9fff; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #5b8cff; border-radius: 2px; }
 QLabel#imageDrop, QLabel#mappedFace {
-    background: #242438;
-    border: 1px solid #3a3a52;
+    background: #242836;
+    border: 1px solid #313647;
     border-radius: 8px;
-    color: #b7bdd6;
+    color: #b9c0d3;
     padding: 0;
 }
-QLabel#value { color: #acc2ff; }
-QLabel#linkLabel { color: #7a9fff; }
-QStatusBar { border-top: 1px solid #3a3a52; }
+QLabel#value { color: #a9c0ff; }
+QLabel#linkLabel { color: #5b8cff; }
+QStatusBar { border-top: 1px solid #313647; }
 QStatusBar::item, QScrollArea { border: none; }
-QScrollBar:vertical { background: #1e1e2e; width: 8px; }
+QScrollBar:vertical { background: #12141a; width: 8px; }
 QScrollBar::handle:vertical { background: #50506d; border-radius: 4px; min-height: 20px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QWidget#translatorHost { background-color: #12141a; }
+QTabWidget::pane { border: none; }
+QTabBar { background: #12141a; qproperty-drawBase: 0; }
+QTabBar::tab {
+    background: transparent;
+    color: #8f97aa;
+    padding: 9px 18px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    font-size: 13px;
+}
+QTabBar::tab:hover { color: #e8eaf1; }
+QTabBar::tab:selected { color: #e8eaf1; border-bottom: 2px solid #5b8cff; font-weight: 600; }
+QSpinBox, QLineEdit {
+    background-color: #242836;
+    border: 1px solid #313647;
+    border-radius: 4px;
+    padding: 3px 6px;
+}
+QProgressBar { background-color: #242836; border: none; border-radius: 3px; }
+QProgressBar::chunk { background-color: #5b8cff; border-radius: 3px; }
 """
 
 
@@ -290,6 +313,10 @@ def render_video_preview(
         capture.release()
 
 
+def _live_running() -> bool:
+    return _WEBCAM_PREVIEW is not None and _WEBCAM_PREVIEW.isVisible()
+
+
 # ─── persistence ─────────────────────────────────────────────────────────
 
 
@@ -319,7 +346,7 @@ def save_switch_states():
         "source_path": modules.globals.source_path,
     }
     try:
-        with open("switch_states.json", "w") as f:
+        with open(appdata.path("switch_states.json"), "w") as f:
             json.dump(state, f)
     except OSError:
         pass
@@ -327,7 +354,7 @@ def save_switch_states():
 
 def load_switch_states():
     try:
-        with open("switch_states.json", "r") as f:
+        with open(appdata.path("switch_states.json"), "r") as f:
             state = json.load(f)
         modules.globals.keep_fps = state.get("keep_fps", True)
         modules.globals.keep_audio = state.get("keep_audio", True)
@@ -553,9 +580,11 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(420, 420)
         self.resize(ROOT_WIDTH, min(ROOT_HEIGHT, self.screen().availableGeometry().height() - 64))
 
+        self._app_cfg = app_settings.load()
+        modules.globals.vcam_delay_ms = self._app_cfg["vcam_delay_ms"]
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        self.setCentralWidget(scroll)
+        self._build_tabs(scroll)
         root = QWidget()
         root.setObjectName("simple")
         scroll.setWidget(root)
@@ -584,6 +613,129 @@ class MainWindow(QMainWindow):
         self.btn_destroy.setToolTip(_("Stop processing and close the application"))
         self.btn_destroy.clicked.connect(self.close)
         self.statusBar().addPermanentWidget(self.btn_destroy)
+
+    # ── tabs: 实时换脸 / 直播同传 / 设置 ─────────────────────────────────
+    TRANSLATOR_MIN_SIZE = (1180, 760)
+
+    def _build_tabs(self, face_page: QWidget) -> None:
+        from modules.settings_page import SettingsPage
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(face_page, "实时换脸")
+        self._translator_host = QWidget()
+        self._translator_host.setObjectName("translatorHost")
+        QVBoxLayout(self._translator_host).setContentsMargins(0, 0, 0, 0)
+        self._translator = None
+        self._translator_error = None
+        self.tabs.addTab(self._translator_host, "直播同传")
+        self.settings_page = SettingsPage(self.close, is_live=_live_running)
+        self.settings_page.translator_toggled.connect(self._set_translator_enabled)
+        self.tabs.addTab(self.settings_page, "设置")
+        self.tabs.setTabVisible(1, self._app_cfg["translator_enabled"])
+        self._size_before_translator = None
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.setCentralWidget(self.tabs)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if self.tabs.widget(index) is self._translator_host:
+            self._ensure_translator()
+            want_w, want_h = self.TRANSLATOR_MIN_SIZE
+            avail = self.screen().availableGeometry()
+            want_w, want_h = min(want_w, avail.width() - 40), min(want_h, avail.height() - 64)
+            if self.width() < want_w or self.height() < want_h:
+                self._size_before_translator = self.size()
+                self.resize(max(self.width(), want_w), max(self.height(), want_h))
+        elif self._size_before_translator is not None and not self.isMaximized():
+            self.resize(self._size_before_translator)
+            self._size_before_translator = None
+        if self.tabs.widget(index) is self.settings_page:
+            self.settings_page.refresh_devices()
+
+    def _ensure_translator(self) -> None:
+        """Build the translator the first time its tab is opened."""
+        if self._translator is not None or self._translator_error is not None:
+            return
+        layout = self._translator_host.layout()
+        try:
+            from live_translator import theme as translator_theme
+            from live_translator.ui import MainWindow as TranslatorWindow
+
+            window = TranslatorWindow(embedded=True)
+            window.setWindowFlags(Qt.WindowType.Widget)
+            # Its minimum size would hold the whole window wide on the other
+            # tabs too; the tab switch enlarges the window instead.
+            window.setMinimumSize(0, 0)
+            window.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+            # Its own look, scoped to its own widgets.
+            window.setStyleSheet(translator_theme.stylesheet())
+            window.setFont(translator_theme.base_font())
+            layout.addWidget(window)
+            window.show()
+            self._translator = window
+        except Exception as exc:  # e.g. a missing audio driver: keep face swap usable
+            import traceback
+
+            traceback.print_exc()
+            self._translator_error = exc
+            label = QLabel(f"直播同传启动失败：{exc}\n\n可以在「设置」里先关闭直播同传，实时换脸不受影响。")
+            label.setWordWrap(True)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(label)
+
+    def _set_translator_enabled(self, on: bool) -> None:
+        self.tabs.setTabVisible(1, on)
+        if not on:
+            self._shutdown_translator()
+
+    def _shutdown_translator(self) -> None:
+        if self._translator is not None:
+            try:
+                self._translator.shutdown()
+            except Exception:
+                pass
+            self._translator.setParent(None)
+            self._translator.deleteLater()
+            self._translator = None
+        self._translator_error = None
+        layout = self._translator_host.layout()
+        while layout.count():
+            item = layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+
+    def startup_checks(self) -> None:
+        """After the window shows: install OBS if it is missing, offer
+        VB-CABLE when the translator is on, then look for updates."""
+        if sys.platform == "win32":
+            from modules import components
+
+            if not components.obs_vcam_installed():
+                self.set_status("没有找到 OBS 虚拟摄像头，正在自动下载安装（约 150 MB）…")
+                self.settings_page.install("obs", quiet=True)
+            if (
+                self._app_cfg["translator_enabled"]
+                and not self._app_cfg["vbcable_declined"]
+                and not components.vbcable_installed()
+            ):
+                QTimer.singleShot(1500, self._offer_vbcable)
+        QTimer.singleShot(3000, lambda: self.settings_page.check_update(manual=False))
+
+    def _offer_vbcable(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("直播同传需要虚拟声卡")
+        box.setText(
+            "直播同传要把英文语音送进直播软件，需要安装免费的虚拟声卡 VB-CABLE（约 1 MB）。\n\n"
+            "现在安装吗？Windows 会弹出两次确认，都点「是 / 安装」。装完需要重启一次电脑。"
+        )
+        yes = box.addButton("现在安装", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("以后再说", QMessageBox.ButtonRole.RejectRole)
+        never = box.addButton("不再提醒", QMessageBox.ButtonRole.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is yes:
+            self.settings_page.install("vbcable")
+        elif box.clickedButton() is never:
+            self._app_cfg = app_settings.update(vbcable_declined=True)
 
     def _restore_source_preview(self) -> None:
         """Show the source face restored from the last session, if any."""
@@ -991,10 +1143,34 @@ class MainWindow(QMainWindow):
         toggles.addWidget(self.sw_async_swap, 1)
         grid.addLayout(toggles, 2, 0, 1, 5)
         grid.addWidget(self.sw_virtual_camera, 3, 0, 1, 5)
-        grid.addWidget(self.btn_live, 4, 0, 1, 5)
+        delay_row = QHBoxLayout()
+        delay_label = QLabel(_("Lip-sync delay:"))
+        self.sp_vcam_delay = QSpinBox()
+        self.sp_vcam_delay.setRange(0, 3000)
+        self.sp_vcam_delay.setSingleStep(100)
+        self.sp_vcam_delay.setSuffix(" ms")
+        self.sp_vcam_delay.setValue(modules.globals.vcam_delay_ms)
+        tip = _(
+            "Holds the virtual camera picture back so the lips match the "
+            "translated voice, which comes 1-3 s later. Your own preview is "
+            "not delayed. 0 = off. Start with 2000 ms when the live translator is on."
+        )
+        delay_label.setToolTip(tip)
+        self.sp_vcam_delay.setToolTip(tip)
+        self.sp_vcam_delay.valueChanged.connect(self._on_vcam_delay)
+        delay_row.setContentsMargins(24, 0, 0, 0)
+        delay_row.addWidget(delay_label)
+        delay_row.addWidget(self.sp_vcam_delay)
+        delay_row.addStretch(1)
+        grid.addLayout(delay_row, 4, 0, 1, 5)
+        grid.addWidget(self.btn_live, 5, 0, 1, 5)
         grid.setColumnStretch(1, 2)
         grid.setColumnStretch(3, 1)
         return card
+
+    def _on_vcam_delay(self, value: int) -> None:
+        modules.globals.vcam_delay_ms = int(value)
+        self._app_cfg = app_settings.update(vcam_delay_ms=int(value))
 
     def _refresh_cameras(self) -> None:
         previous = self.cb_camera.currentText()
@@ -1265,6 +1441,7 @@ class MainWindow(QMainWindow):
             _open_live_mapper_dialog(camera_index, modules.globals.source_target_map)
 
     def closeEvent(self, event):
+        self._shutdown_translator()
         # Treat OS-level close as Destroy click
         self._destroy_cb()
         event.accept()
@@ -1631,10 +1808,11 @@ class WebcamPreviewWindow(QWidget):
 
         self._vcam = None
         if modules.globals.virtual_camera:
-            from modules.virtual_camera import VirtualCameraOutput
+            from modules.virtual_camera import DelayLine, VirtualCameraOutput
 
             self._vcam = VirtualCameraOutput(camera_fps)
             self._vcam_reported = False
+            self._vcam_delay = DelayLine(modules.globals.vcam_delay_ms, max(camera_fps or 30.0, 1.0))
 
         # Poll at ~2x camera fps so we never block but also don't burn CPU.
         poll_ms = max(1, min(16, int(500 / max(camera_fps, 1))))
@@ -1658,6 +1836,12 @@ class WebcamPreviewWindow(QWidget):
         self._image_label.setPixmap(_bgr_to_qpixmap(bgr_frame))
 
     def _send_to_virtual_camera(self, bgr_frame: np.ndarray) -> None:
+        # Lip-sync delay for the translated voice. Only the virtual camera is
+        # delayed: the streamer's own preview stays live.
+        self._vcam_delay.set_delay(modules.globals.vcam_delay_ms)
+        bgr_frame = self._vcam_delay.push(bgr_frame, time.monotonic())
+        if bgr_frame is None:
+            return
         ok = self._vcam.send(bgr_frame)
         if self._vcam_reported:
             return
@@ -2037,6 +2221,11 @@ def init(
         _APP = QApplication.instance()
     _APP.setStyle("Fusion")
     _APP.setStyleSheet(QSS)
+    icon = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "app_icon.png")
+    if os.path.isfile(icon):
+        from PySide6.QtGui import QIcon
+
+        _APP.setWindowIcon(QIcon(icon))
 
     _BRIDGE = _UIBridge()
     def _destroy_with_cleanup(*args, **kwargs):
@@ -2052,5 +2241,6 @@ def init(
     # Route status updates onto the UI thread regardless of caller.
     _BRIDGE.statusChanged.connect(_MAIN.set_status)
     QTimer.singleShot(800, lambda: _check_gpu(_MAIN))
+    QTimer.singleShot(1500, _MAIN.startup_checks)
 
     return _Window(_APP, _MAIN)

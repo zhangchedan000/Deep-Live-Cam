@@ -1,23 +1,26 @@
 name: build-portable
 
-# Builds the Windows one-click portable package (embedded Python, all
-# dependencies with the CUDA 13.2 runtime, models, ffmpeg, Start.bat).
-# Run it from the Actions tab: "build-portable" -> "Run workflow" (once this
-# file is on the default branch), or push to the branch / a portable-v* tag.
+# Builds the Windows installer: embedded Python with all dependencies (CUDA
+# 13.2 runtime), models, ffmpeg, the live translator and a desktop launcher,
+# packed with Inno Setup into DeepLiveCam-Setup.exe + .bin data files.
+# Also packs the code-only in-app update (DeepLiveCam-update.zip + update.json).
+#
+# A push to the branch builds a test artifact. "Run workflow" with "release"
+# ticked, or a v* tag, also publishes a GitHub Release, which installed apps
+# pick up as an update.
 
 on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Also publish the package as a GitHub Release"
+        description: "Also publish a GitHub Release (installed apps will update to it)"
         type: boolean
         default: false
   push:
-    # A push to this branch builds a test package (artifact only, no release).
     branches:
       - claude/portable-oneclick
     tags:
-      - "portable-v*"
+      - "v*"
 
 permissions:
   contents: write
@@ -25,7 +28,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
+    env:
+      APP_VERSION: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -33,23 +38,50 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Build the portable folder
+      - name: Build the app folder
         shell: pwsh
-        run: ./portable/build_portable.ps1 -OutDir dist/DeepLiveCam
+        run: ./portable/build_portable.ps1 -OutDir dist/DeepLiveCam -Version "v$env:APP_VERSION"
 
-      - name: Pack into 1.9 GB volumes
+      - name: Pack the in-app update
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path upload | Out-Null
-          # Release assets are capped at 2 GB each, so split the archive.
-          7z a -t7z -mx=5 -v1900m upload/DeepLiveCam-portable-win64.7z ./dist/DeepLiveCam
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem upload | Format-Table Name, Length
+          $notes = git log -1 --format=%s
+          python portable/make_update.py dist/DeepLiveCam dist/upload "$notes"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          # Chinese wizard text; English if the download fails.
+          try { Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" -OutFile portable/ChineseSimplified.isl } catch { Write-Host "no Chinese wizard text: $_" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { exit 1 } }
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DSourceDir=..\dist\DeepLiveCam" portable\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Move-Item dist/installer/* dist/upload/
+          Get-ChildItem dist/upload | Format-Table Name, Length
+
+      - name: Test the installer (install, self-test, uninstall)
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force dist/DeepLiveCam, build -ErrorAction SilentlyContinue  # disk space
+          $dir = Join-Path $env:RUNNER_TEMP "dlc-install"
+          $p = Start-Process dist/upload/DeepLiveCam-Setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Host "install exit $($p.ExitCode)"; exit 1 }
+          foreach ($f in "DeepLiveCam.exe", "python\pythonw.exe", "run.py", "models\inswapper_128_fp16.onnx", "live_translator\ui.py") {
+            if (-not (Test-Path (Join-Path $dir $f))) { Write-Host "missing after install: $f"; exit 1 }
+          }
+          & (Join-Path $dir "python\python.exe") portable/selftest.py $dir
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $p = Start-Process (Join-Path $dir "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          Write-Host "uninstall exit $($p.ExitCode)"
+          Start-Sleep 5
+          if (Test-Path (Join-Path $dir "python")) { Write-Host "uninstall left the runtime behind"; exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DeepLiveCam-portable-win64
-          path: upload/
+          name: DeepLiveCam-Setup-win64
+          path: dist/upload/
           compression-level: 0
           retention-days: 7
 
@@ -59,5 +91,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "portable-build-${{ github.run_number }}" }
-          gh release create $tag (Get-ChildItem upload/*).FullName --repo "${{ github.repository }}" --title "Deep-Live-Cam portable $tag" --notes "Windows 一键便携版。把所有 .7z.0xx 文件下载到同一个文件夹，用 7-Zip 解压 .001 那个，然后双击 Start.bat。详见包里的 使用说明.txt。"
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v$env:APP_VERSION" }
+          $notes = "下载 DeepLiveCam-Setup.exe 和所有 DeepLiveCam-Setup-*.bin，放在同一个文件夹，双击 .exe 安装。`n`n已安装的软件会在「设置 → 软件更新」里自动收到这个版本。"
+          gh release create $tag (Get-ChildItem dist/upload/*).FullName --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Deep-Live-Cam $tag" --notes $notes

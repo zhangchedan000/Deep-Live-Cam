@@ -14,9 +14,10 @@ import cv2
 import numpy as np
 
 import modules.globals
-from modules.paths import ROOT_DIR
+from modules import appdata
 
-FACES_DIR = os.path.join(ROOT_DIR, "faces")
+# Saved faces live in the data folder, so updates and reinstalls keep them.
+FACES_DIR = os.path.join(appdata.DATA_DIR, "faces")
 
 AI_LABEL_TEXT = "AI Avatar"
 

@@ -8,6 +8,7 @@
 
 param(
     [string]$OutDir = "dist\DeepLiveCam",
+    [string]$Version = "dev",
     [switch]$SkipModels
 )
 
@@ -16,6 +17,16 @@ $ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest is very slow with
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
+function Get-RuntimeId {
+    # Same files, same id: see portable\runtime.txt.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $bytes = New-Object System.Collections.Generic.List[byte]
+    foreach ($f in @("requirements.txt", "requirements-cuda.txt", "portable\runtime.txt")) {
+        $text = [System.IO.File]::ReadAllText((Join-Path $Root $f)) -replace "`r`n", "`n"
+        $bytes.AddRange([System.Text.Encoding]::UTF8.GetBytes("$f`n$text`n"))
+    }
+    return (($sha.ComputeHash($bytes.ToArray()) | ForEach-Object { $_.ToString("x2") }) -join "").Substring(0, 16)
+}
 function Step($text) { Write-Host "`n=== $text" -ForegroundColor Cyan }
 function Run {
     param([string]$Exe, [string[]]$Arguments)
@@ -67,7 +78,7 @@ Run $EmbedPy ($PipArgs + @("pyvirtualcam"))
 Run $EmbedPy @("-m", "pip", "check")
 
 Step "5/7 App files"
-foreach ($item in @("run.py", "tkinter_fix.py", "modules", "locales", "LICENSE", "README.md")) {
+foreach ($item in @("run.py", "tkinter_fix.py", "modules", "live_translator", "locales", "assets", "LICENSE", "README.md")) {
     Copy-Item -Recurse -Force (Join-Path $Root $item) $Out
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $Out "models") | Out-Null
@@ -76,6 +87,16 @@ Copy-Item -Force (Join-Path $Root "portable\Start.bat") $Out
 # stays ASCII and works under any PowerShell code page.
 Get-ChildItem (Join-Path $Root "portable") -Filter "*.txt" | Copy-Item -Destination $Out -Force
 Get-ChildItem -Recurse -Directory -Filter "__pycache__" $Out | Remove-Item -Recurse -Force
+# Version and runtime id, read by the in-app updater (modules/app_update.py).
+$Runtime = Get-RuntimeId
+"VERSION = `"$Version`"`nRUNTIME = `"$Runtime`"`n" | Set-Content -Encoding ascii (Join-Path $Out "modules\_build.py")
+Write-Host "version $Version, runtime $Runtime"
+
+Step "5b Desktop launcher (no console window)"
+$Csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+Run $Csc @("/nologo", "/target:winexe", "/optimize+", "/codepage:65001",
+    "/win32icon:$(Join-Path $Root 'assets\app_icon.ico')", "/reference:System.Windows.Forms.dll",
+    "/out:$(Join-Path $Out 'DeepLiveCam.exe')", (Join-Path $Root "portable\launcher\DeepLiveCam.cs"))
 
 Step "6/7 ffmpeg (only needed to process video files)"
 $FfZip = Join-Path $Root "build\ffmpeg.zip"
@@ -106,6 +127,7 @@ print('models ok')
 
 Step "Smoke test"
 Run $EmbedPy @("-c", "import cv2, insightface, onnxruntime, PySide6, pyvirtualcam, torch; print('imports ok', onnxruntime.get_available_providers())")
+Run $EmbedPy @((Join-Path $Root "portable\selftest.py"), $Out)
 
 $SizeGB = "{0:N2}" -f ((Get-ChildItem -Recurse $Out | Measure-Object Length -Sum).Sum / 1GB)
 Write-Host "`nDone: $Out ($SizeGB GB)" -ForegroundColor Green

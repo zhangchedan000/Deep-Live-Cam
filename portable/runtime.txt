@@ -1,0 +1,8 @@
+# Everything an in-app code update cannot change. The build hashes this file
+# together with requirements*.txt into the "runtime" id: a release whose id
+# differs from the installed one has to be installed with the full installer.
+# Bump the line below when the bundled Python, extra packages or models change.
+python 3.14 embeddable
+extra packages: pyvirtualcam
+models: inswapper_128_fp16, gfpgan-1024, GPEN-BFR-256, buffalo_l
+launcher: portable/launcher/DeepLiveCam.cs v1

@@ -127,5 +127,7 @@
     "Graphics card not in use": "显卡没有用上",
     "No NVIDIA GPU answered, so face swapping runs on the CPU and Live will be very slow. Install the latest NVIDIA driver from <a href=\"https://www.nvidia.com/drivers/\">nvidia.com/drivers</a> (it must support CUDA 13.2), restart the computer and open the app again.": "没检测到可用的 NVIDIA 显卡，换脸会用 CPU 运行，实时画面会非常卡。<br><br>请到 <a href=\"https://www.nvidia.cn/drivers/\">NVIDIA 官网</a> 安装最新显卡驱动（需要支持 CUDA 13.2），重启电脑后再打开软件。",
     "1280x720, no enhancer: keeps up with a 30 fps webcam on an RTX 3080 Ti. The best choice for TikTok LIVE.": "1280x720、不开画质增强：3080 Ti 实测能跑满 30 帧，直播首选。",
-    "1280x720 with the GPEN-256 enhancer: a sharper face at about 20 fps on an RTX 3080 Ti, a little less fluid. GFPGAN and GPEN-512 are sharper still but too slow for live (8-14 fps).": "1280x720 + GPEN-256 画质增强：脸更清晰，3080 Ti 实测约 20 帧，流畅度稍差。GFPGAN、GPEN-512 更清晰但只有 8～14 帧，不适合直播。"
+    "1280x720 with the GPEN-256 enhancer: a sharper face at about 20 fps on an RTX 3080 Ti, a little less fluid. GFPGAN and GPEN-512 are sharper still but too slow for live (8-14 fps).": "1280x720 + GPEN-256 画质增强：脸更清晰，3080 Ti 实测约 20 帧，流畅度稍差。GFPGAN、GPEN-512 更清晰但只有 8～14 帧，不适合直播。",
+    "Lip-sync delay:": "画面延迟（对口型）：",
+    "Holds the virtual camera picture back so the lips match the translated voice, which comes 1-3 s later. Your own preview is not delayed. 0 = off. Start with 2000 ms when the live translator is on.": "让虚拟摄像头的画面晚一点发出去，和晚 1～3 秒才出来的英文翻译语音对上口型。你自己看的预览不会延迟。0 = 关闭。开着直播同传时，可以先设 2000 毫秒再微调。"
 }

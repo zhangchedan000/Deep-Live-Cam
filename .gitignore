@@ -31,3 +31,7 @@ install.bat
 *.bat
 !portable/Start.bat
 /faces/
+!/assets/*.png
+app_settings.json
+modules/_build.py
+portable/ChineseSimplified.isl

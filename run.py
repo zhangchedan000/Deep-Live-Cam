@@ -89,7 +89,15 @@ if sys.platform.startswith("linux"):
                 except OSError:
                     pass
 
-from modules import platform_info
+# Started from the desktop icon (pythonw.exe) there is no console: write the
+# output to a log file instead, and show crashes in a dialog.
+from modules import appdata, startup  # noqa: E402
+
+startup.setup_windowed_logging()
+appdata.migrate_legacy()
+startup.install_insightface_models()
+
+from modules import platform_info  # noqa: E402
 platform_info.print_banner()
 
 from modules import core

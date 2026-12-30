@@ -93,3 +93,44 @@ class VirtualCameraOutput:
                 cam.close()
             except Exception:
                 pass
+
+
+class DelayLine:
+    """Holds frames back by a fixed time, to line the picture up with a
+    translated voice that arrives later (the live translator lags 1-3 s).
+
+    push() returns the newest frame that is at least `delay_ms` old, or None
+    while the buffer is still filling. Memory is bounded: frames arriving
+    faster than max_fps are dropped from the buffer, so 3 s of 720p frames
+    stay well under 1 GB.
+    """
+
+    MAX_DELAY_MS = 3000
+
+    def __init__(self, delay_ms: int = 0, max_fps: float = 30.0) -> None:
+        from collections import deque
+
+        self._frames: "deque[tuple[float, np.ndarray]]" = deque()
+        self._min_gap = 1.0 / max(1.0, max_fps)
+        self.delay_ms = 0
+        self.set_delay(delay_ms)
+
+    def set_delay(self, delay_ms: int) -> None:
+        delay_ms = max(0, min(self.MAX_DELAY_MS, int(delay_ms or 0)))
+        if delay_ms != self.delay_ms:
+            self.delay_ms = delay_ms
+            if delay_ms == 0:
+                self._frames.clear()
+
+    def push(self, frame: np.ndarray, now: float) -> Optional[np.ndarray]:
+        if self.delay_ms <= 0:
+            return frame
+        if not self._frames or now - self._frames[-1][0] >= self._min_gap:
+            self._frames.append((now, frame))
+        cutoff = now - self.delay_ms / 1000.0
+        # Drop frames once a newer one is also old enough.
+        while len(self._frames) > 1 and self._frames[1][0] <= cutoff:
+            self._frames.popleft()
+        if self._frames and self._frames[0][0] <= cutoff:
+            return self._frames[0][1]
+        return None

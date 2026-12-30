@@ -47,6 +47,7 @@ show_fps: bool = False
 live_async_swap: bool = False    # Run the swap model off the live loop (see AsyncLiveSwapper)
 virtual_camera: bool = False     # Also send live frames to a system virtual camera
 ai_label: bool = False           # Draw an "AI Avatar" label on the live picture
+vcam_delay_ms: int = 0           # Lip-sync delay of the virtual camera (app_settings)
 
 # System Configuration
 max_memory: int | None = None        # Memory limit in GB? (Needs clarification)
