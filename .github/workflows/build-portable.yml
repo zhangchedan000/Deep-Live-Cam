@@ -57,8 +57,14 @@ jobs:
           try { Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/ChineseSimplified.isl" -OutFile portable/ChineseSimplified.isl } catch { Write-Host "no Chinese wizard text: $_" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { exit 1 } }
-          & $iscc "/DAppVersion=$env:APP_VERSION" "/DSourceDir=..\dist\DeepLiveCam" portable\installer.iss
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Inno Setup cannot read paths over 260 characters, and some license
+          # files deep inside the torch package get close: compile from a short
+          # folder on the same drive (a move there is a rename, no copy).
+          Move-Item dist/DeepLiveCam D:\d
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DSourceDir=D:\d" portable\installer.iss
+          $code = $LASTEXITCODE
+          Move-Item D:\d dist/DeepLiveCam
+          if ($code -ne 0) { exit 1 }
           Move-Item dist/installer/* dist/upload/
           Get-ChildItem dist/upload | Format-Table Name, Length
 

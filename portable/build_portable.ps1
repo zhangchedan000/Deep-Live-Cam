@@ -128,6 +128,24 @@ print('models ok')
     Step "7/7 Models skipped: the app downloads them on first start"
 }
 
+Step "Shorten deep paths"
+# Some packages (torch) ship third-party license trees nested so deep that
+# the install folder plus the path passes the Windows 260-character limit.
+# Keep those licenses, zipped.
+Get-ChildItem (Join-Path $PyDir "Lib\site-packages") -Directory -Filter "*.dist-info" | ForEach-Object {
+    $tp = Join-Path $_.FullName "licenses\third_party"
+    if (Test-Path $tp) {
+        Compress-Archive -Path "$tp\*" -DestinationPath (Join-Path $_.FullName "licenses\third_party.zip") -Force
+        Remove-Item -Recurse -Force $tp
+    }
+}
+# Leave room for an install folder of up to ~80 characters.
+$long = Get-ChildItem -Recurse -File $Out | Where-Object { $_.FullName.Length - $Out.Length -gt 175 }
+if ($long) {
+    $long | ForEach-Object { Write-Host $_.FullName.Substring($Out.Length) }
+    throw "paths too long for an install folder (see above)"
+}
+
 Step "Smoke test"
 Run $EmbedPy @("-c", "import cv2, insightface, onnxruntime, PySide6, pyvirtualcam, torch; print('imports ok', onnxruntime.get_available_providers())")
 Run $EmbedPy @((Join-Path $Root "portable\selftest.py"), $Out)
