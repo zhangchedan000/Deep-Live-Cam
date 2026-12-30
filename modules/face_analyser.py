@@ -1,7 +1,9 @@
 import os
 import shutil
 from typing import Any
+import cv2
 import insightface
+import numpy as np
 import threading
 
 import modules.globals
@@ -182,6 +184,41 @@ def get_one_face(frame: Frame, faces: Any = None) -> Any:
         return min(faces, key=lambda x: x.bbox[0])
     except ValueError:
         return None
+
+
+# Padding (as a fraction of the longer side) tried when a source image shows
+# no face: close-up portraits, such as AI-generated faces, fill the whole
+# picture and the detector misses a face that touches the edges.
+SOURCE_FACE_PAD_RATIO = 0.25
+
+
+def get_source_face(frame: Frame) -> Any:
+    """get_one_face() for a source image, robust to tight close-ups.
+
+    When nothing is found, retry on the image with a border around it, then
+    map the face back to the original image's coordinates (bbox clamped to
+    the image, so crops of it stay valid). Only for still source images:
+    live frames keep the single fast detection.
+    """
+    face = get_one_face(frame)
+    if face is not None or frame is None:
+        return face
+    height, width = frame.shape[:2]
+    pad = max(16, int(max(height, width) * SOURCE_FACE_PAD_RATIO))
+    padded = cv2.copyMakeBorder(frame, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+    face = get_one_face(padded)
+    if face is None:
+        return None
+    offset = np.array([pad, pad], dtype=np.float32)
+    bbox = np.asarray(face.bbox, dtype=np.float32).copy()
+    bbox[[0, 2]] = np.clip(bbox[[0, 2]] - pad, 0, width - 1)
+    bbox[[1, 3]] = np.clip(bbox[[1, 3]] - pad, 0, height - 1)
+    face.bbox = bbox
+    for key in ("kps", "landmark_2d_106"):
+        points = face.get(key) if hasattr(face, "get") else getattr(face, key, None)
+        if points is not None:
+            face[key] = np.asarray(points, dtype=np.float32) - offset
+    return face
 
 
 def get_many_faces(frame: Frame) -> Any:

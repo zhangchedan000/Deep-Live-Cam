@@ -61,7 +61,7 @@ from modules.face_analyser import (
     detect_many_faces_fast,
     detect_one_face_fast,
     ensure_landmarks,
-    get_one_face,
+    get_source_face,
     get_unique_faces_from_target_image,
     get_unique_faces_from_target_video,
     has_valid_map,
@@ -1340,7 +1340,7 @@ class PreviewWindow(QWidget):
             return
         from modules.processors.frame.core import get_frame_processors_modules as _gfpm
         for fp in _gfpm(modules.globals.frame_processors):
-            temp_frame = fp.process_frame(get_one_face(source_frame), temp_frame)
+            temp_frame = fp.process_frame(get_source_face(source_frame), temp_frame)
         # Fit to current widget size while preserving aspect ratio.
         h, w = temp_frame.shape[:2]
         bound_w = min(PREVIEW_MAX_WIDTH, max(self.width(), PREVIEW_DEFAULT_WIDTH))
@@ -1458,7 +1458,7 @@ class _ProcessingWorker(QThread):
                     else:
                         last_source_path = source_path
                         reported_source_error = None
-                        source_image = get_one_face(source_frame)
+                        source_image = get_source_face(source_frame)
 
                 det_count += 1
                 refresh = det_count % det_interval == 0
@@ -1848,7 +1848,7 @@ class MapperDialog(QDialog):
         if not path:
             return
         cv2_img = imread_unicode(path)
-        face = get_one_face(cv2_img)
+        face = get_source_face(cv2_img)
         if face is None:
             self.set_status("Face could not be detected in last upload!")
             return
@@ -1942,7 +1942,7 @@ class LiveMapperDialog(QDialog):
         if not path:
             return
         cv2_img = imread_unicode(path)
-        face = get_one_face(cv2_img)
+        face = get_source_face(cv2_img)
         if face is None:
             self.set_status("Face could not be detected in last upload!")
             return
