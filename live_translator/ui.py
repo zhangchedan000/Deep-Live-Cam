@@ -80,6 +80,24 @@ def session_signature(cfg: dict) -> tuple:
     )
 
 
+class DeviceCombo(QComboBox):
+    """A device list that rescans the sound cards each time it is opened.
+
+    A microphone plugged in after the app started (a phone, a USB headset)
+    shows up without pressing 「刷新设备」. on_open is called first; it decides
+    whether a rescan is safe right now.
+    """
+
+    def __init__(self, on_open=None):
+        super().__init__()
+        self.on_open = on_open
+
+    def showPopup(self) -> None:
+        if self.on_open is not None:
+            self.on_open()
+        super().showPopup()
+
+
 class WheelGuard(QObject):
     """挡掉滚轮对下拉框和滑块的改动（滚轮继续交给页面去滚动）。要改值就点开选、或者拖动。"""
 
@@ -651,9 +669,9 @@ class MainWindow(QMainWindow):
         # 设备
         devices = QHBoxLayout()
         devices.setSpacing(12)
-        self.input_box = QComboBox()
-        self.output_box = QComboBox()
-        self.monitor_box = QComboBox()
+        self.input_box = DeviceCombo(self._rescan_before_open)
+        self.output_box = DeviceCombo(self._rescan_before_open)
+        self.monitor_box = DeviceCombo(self._rescan_before_open)
         self.monitor_box.setToolTip("选你的耳机，可以自己听到英文。不要选音箱，否则英文会被麦克风再收进去。")
         self.refresh_btn = QPushButton("刷新设备")
         self.refresh_btn.clicked.connect(lambda: self._refresh_devices(rescan=True))
@@ -2021,6 +2039,17 @@ class MainWindow(QMainWindow):
         self._changed()
 
     # ------------------------------------------------------------------ 设备
+    def _rescan_before_open(self) -> None:
+        """Rescan the sound cards before a device list opens, when nothing is using them.
+
+        A rescan cuts every open sound stream, so not while translating or
+        testing the mic; a voice preview still playing is stopped first.
+        """
+        if self.engine.is_running() or self.mic_tester.is_running():
+            return
+        self.preview.stop()
+        self._refresh_devices(rescan=True)
+
     def _refresh_devices(self, rescan: bool) -> None:
         inputs, outputs = audio.list_devices(rescan=rescan)
         wanted = {

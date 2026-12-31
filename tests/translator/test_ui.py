@@ -477,3 +477,27 @@ def test_comment_setup_rows_fold_away(window):
     assert not window.comment_setup_box.isAncestorOf(window.comment_view)
     window.comment_setup_btn.setChecked(True)
     assert not window.comment_setup_box.isHidden()
+
+
+# ---------------------------------------------------------------- 设备列表打开时自动重扫
+def test_device_list_rescans_when_opened(window, monkeypatch):
+    w = window
+    calls = []
+    phone = {"index": 5, "name": "麦克风 (3- S21)", "rate": 48000, "channels": 2}
+
+    def fake_list(rescan=False):
+        calls.append(rescan)
+        mic = {"index": 0, "name": "Mic", "rate": 48000, "channels": 1}
+        return [mic, phone], [{"index": 1, "name": CABLE, "rate": 48000, "channels": 2}]
+
+    monkeypatch.setattr(audio, "list_devices", fake_list)
+    w.input_box.showPopup()
+    w.input_box.hidePopup()
+    assert calls == [True]
+    assert w.input_box.findData("麦克风 (3- S21)") >= 0  # a mic plugged in after start shows up
+
+    # translating: the streams are in use, so no rescan
+    monkeypatch.setattr(w.engine, "is_running", lambda: True, raising=False)
+    w.input_box.showPopup()
+    w.input_box.hidePopup()
+    assert calls == [True]
