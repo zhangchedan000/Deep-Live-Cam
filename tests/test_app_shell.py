@@ -377,3 +377,31 @@ def test_source_face_preview_is_big_on_the_live_page(data_dir):
         assert window.source_label.height() >= ui.SOURCE_PREVIEW_HEIGHT
     finally:
         window.deleteLater()
+
+
+def test_comments_sit_under_the_face_settings_and_grow_when_live(data_dir):
+    from PySide6.QtWidgets import QApplication
+
+    import modules.ui as ui
+
+    app = QApplication.instance() or QApplication([])
+    window = _main_window(ui)
+    try:
+        window.resize(1360, 900)
+        window.show()
+        app.processEvents()
+        assert window.side_split.indexOf(window.comments_host) == 1
+        settings, comments = window.side_split.sizes()
+        assert settings > comments
+        window._arrange_side(True)
+        settings, comments = window.side_split.sizes()
+        assert comments > settings
+    finally:
+        window.deleteLater()
+
+
+def test_checked_box_is_styled(data_dir):
+    import modules.ui as ui
+
+    qss = ui._checkbox_qss()
+    assert "indicator:checked" in qss and "image: url(" in qss

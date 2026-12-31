@@ -115,10 +115,32 @@ POPUP_LIVE_SCROLL_HEIGHT = 700
 
 MAPPER_PREVIEW_SIZE = 100
 THUMBNAIL_SIZE = (640, 640)
-SOURCE_PREVIEW_HEIGHT = 300  # the source face on the live page
+SOURCE_PREVIEW_HEIGHT = 260  # the source face on the live page
 
 
 # ─── Simple view ─────────────────────────────────────────────────────────
+
+
+def _checkbox_qss() -> str:
+    """Tick boxes that read at a glance on the dark theme: blue with a white
+    tick when on (Qt's default "on" was a faint grey box)."""
+    from live_translator import theme
+
+    check = theme._draw_icon("check_big", theme._check, 16)
+    return f"""
+QCheckBox {{ spacing: 8px; }}
+QCheckBox::indicator, QCheckBox::indicator:unchecked {{
+    width: 16px; height: 16px; border-radius: 4px; border: 2px solid #a9c0ff; background: #1b2030;
+}}
+QCheckBox::indicator:unchecked:hover {{ background: #2f4a8a; }}
+QCheckBox::indicator:checked {{
+    width: 16px; height: 16px; border-radius: 4px; border: 2px solid #5b8cff; background: #5b8cff;
+    image: url("{check}");
+}}
+QCheckBox::indicator:checked:hover {{ background: #7aa2ff; border-color: #7aa2ff; }}
+QCheckBox:checked {{ color: #ffffff; font-weight: 600; }}
+"""
+
 
 QSS = """
 QWidget {
@@ -750,9 +772,12 @@ class MainWindow(QMainWindow):
         self.translator_area.setVisible(self._app_cfg["translator_enabled"])
         main.addWidget(split)
 
-        self.side_tabs = QTabWidget()
-        self.side_tabs.setDocumentMode(True)
-        self.side_tabs.setMinimumWidth(380)
+        # Right column: face settings above, the live comments below, both
+        # always on screen. Going live shrinks the settings so the comments
+        # (and the questions waiting for an answer) get the room.
+        self.side_split = QSplitter(Qt.Orientation.Vertical)
+        self.side_split.setChildrenCollapsible(False)
+        self.side_split.setMinimumWidth(380)
         side = QScrollArea()
         side.setWidgetResizable(True)
         side_root = QWidget()
@@ -760,20 +785,26 @@ class MainWindow(QMainWindow):
         side_layout = QVBoxLayout(side_root)
         side_layout.setContentsMargins(4, 4, 4, 0)
         side_layout.setSpacing(5)
-        source_group.setMaximumHeight(230)
         side_layout.addWidget(source_group)
         side_layout.addWidget(camera_card)
         side_layout.addWidget(assist_card)
         side_layout.addStretch(1)
         side.setWidget(side_root)
-        self.side_tabs.addTab(side, "换脸设置")
+        side.setMinimumHeight(140)
+        self.side_settings = side
+        self.side_split.addWidget(side)
         self.comments_host = QWidget()
         self.comments_host.setStyleSheet(translator_theme.stylesheet())
         self.comments_host.setFont(translator_theme.base_font())
+        self.comments_host.setMinimumHeight(220)
         QVBoxLayout(self.comments_host).setContentsMargins(0, 4, 0, 0)
-        self.side_tabs.addTab(self.comments_host, "直播弹幕")
-        self.side_tabs.setTabVisible(1, self._app_cfg["translator_enabled"])
-        main.addWidget(self.side_tabs)
+        self.side_split.addWidget(self.comments_host)
+        self.comments_host.setVisible(self._app_cfg["translator_enabled"])
+        self.side_split.setStretchFactor(0, 1)
+        self.side_split.setStretchFactor(1, 1)
+        self._side_live = None
+        self._arrange_side(False)
+        main.addWidget(self.side_split)
         main.setStretchFactor(0, 3)
         main.setStretchFactor(1, 0)
         main.setSizes([920, 420])
@@ -871,7 +902,7 @@ class MainWindow(QMainWindow):
             area.addWidget(parts["phrases"])
             area.addWidget(parts["subtitles"], 1)
             self.comments_host.layout().addWidget(parts["comments"], 1)
-            self.side_tabs.setTabVisible(1, True)
+            self.comments_host.setVisible(True)
             window.page_requested.connect(self._show_translator_settings)
             layout.addWidget(window)
             window.show()
@@ -893,7 +924,7 @@ class MainWindow(QMainWindow):
         self._app_cfg["translator_enabled"] = on
         self.settings_tabs.setTabVisible(2, on)
         self.translator_area.setVisible(on)
-        self.side_tabs.setTabVisible(1, on)
+        self.comments_host.setVisible(on)
         if on:
             self._ensure_translator()
         else:
@@ -930,6 +961,8 @@ class MainWindow(QMainWindow):
     def _update_live_status(self) -> None:
         preview = _WEBCAM_PREVIEW
         running = preview is not None and not preview.finished
+        if hasattr(self, "side_split"):
+            self._arrange_side(running)
         if hasattr(self, "btn_live"):
             self.btn_live.setText("停止换脸" if running else "开始换脸")
             self.btn_live.setProperty("running", running)
@@ -1012,6 +1045,16 @@ class MainWindow(QMainWindow):
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         self._live_connect_dialog = None
         return accepted
+
+    def _arrange_side(self, live: bool) -> None:
+        """Before going live the face settings get most of the column; once
+        live, the comments do. Only on a change, so a user's drag sticks."""
+        if live == self._side_live:
+            return
+        self._side_live = live
+        total = max(self.side_split.height(), 760)
+        settings = int(total * (0.28 if live else 0.62))
+        self.side_split.setSizes([settings, total - settings])
 
     def _on_go_live(self) -> None:
         from modules import live_connect
@@ -2845,7 +2888,7 @@ def init(
     else:
         _APP = QApplication.instance()
     _APP.setStyle("Fusion")
-    _APP.setStyleSheet(QSS)
+    _APP.setStyleSheet(QSS + _checkbox_qss())
     icon = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "app_icon.png")
     if os.path.isfile(icon):
         from PySide6.QtGui import QIcon
