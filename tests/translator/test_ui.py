@@ -535,3 +535,15 @@ def test_device_rows_open_when_a_device_is_unplugged(window):
     w.input_box.setCurrentIndex(w.input_box.count() - 1)
     w.detach_live_parts()
     assert w.audio_toggle.isChecked()
+
+
+def test_subtitles_keep_newest_line_in_view_when_squeezed(window):
+    w = window
+    for i in range(30):
+        w._on_text("tgt", f"Line {i}.", True)
+    w.tgt_view.resize(w.tgt_view.width(), 300)
+    QApplication.processEvents()
+    w.tgt_view.resize(w.tgt_view.width(), 80)
+    QApplication.processEvents()
+    bar = w.tgt_view.verticalScrollBar()
+    assert bar.value() == bar.maximum()

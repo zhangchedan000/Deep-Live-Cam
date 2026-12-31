@@ -115,6 +115,17 @@ class NotifyLabel(QLabel):
         self.changed.emit()
 
 
+class SubtitleView(QTextEdit):
+    """Subtitles that keep the newest line in view when the pane is resized."""
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt name)
+        bar = self.verticalScrollBar()
+        at_bottom = bar.value() >= bar.maximum() - 4
+        super().resizeEvent(event)
+        if at_bottom:
+            bar.setValue(bar.maximum())
+
+
 class WheelGuard(QObject):
     """挡掉滚轮对下拉框和滑块的改动（滚轮继续交给页面去滚动）。要改值就点开选、或者拖动。"""
 
@@ -831,7 +842,7 @@ class MainWindow(QMainWindow):
 
     def _subtitle_pane(self, title: str, placeholder: str):
         frame, layout = make_card(title)
-        view = QTextEdit()
+        view = SubtitleView()
         view.setReadOnly(True)
         view.setPlaceholderText(placeholder)
         partial = QLabel("")
