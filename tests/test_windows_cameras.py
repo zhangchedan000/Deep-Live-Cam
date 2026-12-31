@@ -44,6 +44,24 @@ class WindowsCameraTest(unittest.TestCase):
         capture.release()
         cap.release.assert_called_once()
 
+    def test_same_name_with_unrelated_paths_is_listed_once(self):
+        # Iriun reports unrelated paths to DirectShow and Media Foundation.
+        self.enumerate.side_effect = [
+            [device(0, "Iriun Webcam", "root#image#0000"), device(1, "OBS Virtual Camera")],
+            [device(0, "Iriun Webcam", "swd#iriun#1")],
+        ]
+        indices, names = get_windows_cameras()
+        self.assertEqual(names, ["Iriun Webcam", "OBS Virtual Camera"])
+        self.assertEqual(indices[0], WindowsCamera(0, 0))
+
+    def test_two_cameras_of_one_name_are_not_merged_by_name(self):
+        self.enumerate.side_effect = [
+            [device(0, "USB", "usb#a"), device(1, "USB", "usb#b")],
+            [device(0, "USB", "usb#c")],
+        ]
+        _indices, names = get_windows_cameras()
+        self.assertEqual(names, ["USB", "USB", "USB"])
+
     def test_matched_device_uses_its_own_index_after_directshow_failure(self):
         self.enumerate.side_effect = [
             [device(0, "USB", "usb#a#{65e8773d-8f56-11d0-a3b9-00a0c9223196}"),

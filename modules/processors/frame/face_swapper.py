@@ -299,14 +299,17 @@ def _load_alternative_swapper() -> Any:
     if key == swap_models.INSWAPPER or key not in swap_models.MODELS:
         return None
     if not swap_models.is_downloaded(key):
-        update_status(f"Swap model {key} is not downloaded yet; using inswapper.", NAME)
+        print(f"[{NAME}] Swap model {key} is not downloaded yet; using inswapper.")
+        update_status("Swap model not downloaded yet; using InSwapper.", NAME)
         return None
     try:
         swapper = swap_models.OnnxSwapper(key, modules.globals.execution_providers)
     except Exception as e:
-        update_status(f"Error loading swap model {key}: {e}; using inswapper.", NAME)
+        print(f"[{NAME}] Error loading swap model {key}: {e}")
+        update_status("Could not load the swap model; using InSwapper.", NAME)
         return None
-    update_status(f"Face swapper model loaded: {key}", NAME)
+    print(f"[{NAME}] Face swapper model loaded: {key}")
+    update_status("Face swapper model loaded successfully.", NAME)
     return swapper
 
 

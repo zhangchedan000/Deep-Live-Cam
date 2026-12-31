@@ -211,3 +211,48 @@ def test_translator_tab_switch(data_dir, monkeypatch):
         window._shutdown_translator()
         ui.modules.globals.vcam_delay_ms = 0
         window.deleteLater()
+
+
+def test_main_window_remembers_its_size(data_dir, monkeypatch):
+    from unittest.mock import patch
+
+    from PySide6.QtWidgets import QApplication
+
+    import modules.ui as ui
+
+    QApplication.instance() or QApplication([])
+
+    def make():
+        with patch.object(ui, "get_available_cameras", return_value=([0], ["Camera"])), \
+                patch.object(ui, "load_switch_states"):
+            return ui.MainWindow(lambda: None, lambda: None)
+
+    window = make()
+    try:
+        window.resize(700, 600)
+        # The translator tab enlarges the window; the user's size is kept.
+        window.tabs.setCurrentIndex(1)
+        window.close()
+    finally:
+        window._shutdown_translator()
+        window.deleteLater()
+    from modules import app_settings
+
+    assert app_settings.load()["main_geometry"]
+    again = make()
+    try:
+        assert (again.width(), again.height()) == (700, 600)
+    finally:
+        again._shutdown_translator()
+        again.deleteLater()
+
+
+def test_own_virtual_camera_is_not_offered_as_input(monkeypatch):
+    import modules.ui as ui
+
+    monkeypatch.setattr(ui.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(ui, "get_windows_cameras",
+                        lambda: (["iriun", "obs"], ["Iriun Webcam", "OBS Virtual Camera"]))
+    assert ui.get_available_cameras() == (["iriun"], ["Iriun Webcam"])
+    monkeypatch.setattr(ui, "get_windows_cameras", lambda: (["obs"], ["OBS Virtual Camera"]))
+    assert ui.get_available_cameras() == ([], ["No cameras found"])

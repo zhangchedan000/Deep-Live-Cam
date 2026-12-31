@@ -25,6 +25,7 @@ import numpy as np
 import requests
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
+    QByteArray,
     QObject,
     QThread,
     QTimer,
@@ -430,6 +431,25 @@ def _emit_status(text: str) -> None:
 # ─── public API ──────────────────────────────────────────────────────────
 
 
+def _restore_geometry(widget: QWidget, key: str) -> bool:
+    """Put widget back where and how big it was when last closed. Qt moves a
+    window that would be off every screen (a monitor was unplugged) back on."""
+    data = app_settings.load().get(key, "")
+    if not data:
+        return False
+    try:
+        return bool(widget.restoreGeometry(QByteArray.fromBase64(data.encode("ascii"))))
+    except Exception:
+        return False
+
+
+def _save_geometry(widget: QWidget, key: str) -> None:
+    try:
+        app_settings.update(**{key: bytes(widget.saveGeometry().toBase64()).decode("ascii")})
+    except OSError:
+        pass
+
+
 def update_status(text: str) -> None:
     """Thread-safe status update — uses signal if called off-UI thread."""
     _emit_status(_(text))
@@ -460,9 +480,20 @@ def check_and_ignore_nsfw(target, destroy: Optional[Callable] = None) -> bool:
 # ─── camera enumeration ─────────────────────────────────────────────────
 
 
+# Our own output devices: picking one as the input would feed the swapped
+# picture back into the swapper.
+OWN_OUTPUT_CAMERAS = ("OBS Virtual Camera",)
+
+
 def get_available_cameras() -> Tuple[List[CameraIndex], List[str]]:
     if platform.system() == "Windows":
-        return get_windows_cameras()
+        indices, names = get_windows_cameras()
+        kept = [(i, n) for i, n in zip(indices, names) if n not in OWN_OUTPUT_CAMERAS]
+        if len(kept) < len(names):
+            if not kept:
+                return [], ["No cameras found"]
+            indices, names = [i for i, _n in kept], [n for _i, n in kept]
+        return indices, names
 
     if platform.system() == "Darwin":
         return [0, 1], ["Camera 0", "Camera 1"]
@@ -589,6 +620,7 @@ class MainWindow(QMainWindow):
         )
         self.setMinimumSize(420, 420)
         self.resize(ROOT_WIDTH, min(ROOT_HEIGHT, self.screen().availableGeometry().height() - 64))
+        _restore_geometry(self, "main_geometry")
 
         self._app_cfg = app_settings.load()
         modules.globals.vcam_delay_ms = self._app_cfg["vcam_delay_ms"]
@@ -1546,6 +1578,10 @@ class MainWindow(QMainWindow):
             _open_live_mapper_dialog(camera_index, modules.globals.source_target_map)
 
     def closeEvent(self, event):
+        # Remember the size the user chose, not the one the translator tab forced.
+        if self._size_before_translator is not None and not self.isMaximized():
+            self.resize(self._size_before_translator)
+        _save_geometry(self, "main_geometry")
         self._shutdown_translator()
         # Treat OS-level close as Destroy click
         self._destroy_cb()
@@ -1878,6 +1914,7 @@ class WebcamPreviewWindow(QWidget):
         self.setObjectName("preview")
         self.setWindowTitle("Live Preview")
         self.resize(PREVIEW_DEFAULT_WIDTH, PREVIEW_DEFAULT_HEIGHT)
+        _restore_geometry(self, "live_preview_geometry")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self._image_label = QLabel()
@@ -1975,6 +2012,7 @@ class WebcamPreviewWindow(QWidget):
             )
 
     def closeEvent(self, event) -> None:
+        _save_geometry(self, "live_preview_geometry")
         # __init__ can bail out before these exist (e.g. the camera fails to open),
         # and closeEvent still runs.
         stop_event = getattr(self, "_stop_event", None)

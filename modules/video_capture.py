@@ -49,11 +49,25 @@ def get_windows_cameras() -> tuple[list[CameraIndex], list[str]]:
             elif path in by_path:
                 by_path.pop(path).msmf_index = device.index
                 continue
+            elif (twin := _unpaired_twin(cameras, names, device.name)) is not None:
+                # Some virtual cameras (Iriun) report unrelated paths to the
+                # two backends; one device under one name is listed once.
+                twin.msmf_index = device.index
+                continue
             else:
                 camera = WindowsCamera(msmf_index=device.index)
             cameras.append(camera)
             names.append(device.name or f"Camera {device.index}")
     return cameras, names or ["No cameras found"]
+
+
+def _unpaired_twin(cameras: list[CameraIndex], names: list[str], name: str | None) -> WindowsCamera | None:
+    """The single DirectShow-only camera called ``name``, if exactly one is."""
+    if not name:
+        return None
+    twins = [c for c, n in zip(cameras, names)
+             if n == name and isinstance(c, WindowsCamera) and c.msmf_index is None]
+    return twins[0] if len(twins) == 1 else None
 
 
 def _open_windows_camera(device: CameraIndex, params: list[int]) -> cv2.VideoCapture | None:
