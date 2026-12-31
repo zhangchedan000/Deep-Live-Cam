@@ -391,11 +391,11 @@ def test_comments_sit_under_the_face_settings_and_grow_when_live(data_dir):
         window.show()
         app.processEvents()
         assert window.side_split.indexOf(window.comments_host) == 1
-        settings, comments = window.side_split.sizes()
-        assert settings > comments
+        idle_settings, _ = window.side_split.sizes()
         window._arrange_side(True)
         settings, comments = window.side_split.sizes()
         assert comments > settings
+        assert settings < idle_settings  # going live gives the comments more room
     finally:
         window.deleteLater()
 
@@ -405,3 +405,23 @@ def test_checked_box_is_styled(data_dir):
 
     qss = ui._checkbox_qss()
     assert "indicator:checked" in qss and "image: url(" in qss
+
+
+def test_source_face_sits_left_of_the_picture(data_dir):
+    from PySide6.QtWidgets import QApplication
+
+    import modules.ui as ui
+
+    app = QApplication.instance() or QApplication([])
+    window = _main_window(ui)
+    try:
+        window.resize(1360, 900)
+        window.show()
+        app.processEvents()
+        row = window.picture_row.layout()
+        source = window.source_label.parentWidget()
+        assert row.indexOf(source) == 0 and row.indexOf(window.preview_host) == 1
+        assert window.live_splitter.indexOf(window.picture_row) == 0
+        assert source.x() < window.preview_host.x()
+    finally:
+        window.deleteLater()

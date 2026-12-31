@@ -115,10 +115,11 @@ POPUP_LIVE_SCROLL_HEIGHT = 700
 
 MAPPER_PREVIEW_SIZE = 100
 THUMBNAIL_SIZE = (640, 640)
-SOURCE_PREVIEW_HEIGHT = 260  # the source face on the live page
+SOURCE_PREVIEW_HEIGHT = 220  # the source face on the live page, left of the picture
+SOURCE_PANEL_WIDTH = 260
 # Share of the live column the picture gets: small before face swap starts
 # (the subtitles get the room), big once it runs.
-PREVIEW_SHARE_IDLE = 0.3
+PREVIEW_SHARE_IDLE = 0.4
 PREVIEW_SHARE_LIVE = 0.62
 
 
@@ -755,12 +756,22 @@ class MainWindow(QMainWindow):
         host_layout = QVBoxLayout(self.preview_host)
         host_layout.setContentsMargins(0, 0, 0, 0)
         self.preview_placeholder = QLabel(
-            "点「开始换脸」后，换脸画面显示在这里\n\n观众看到的画面和这里一样（另加对口型延迟）"
+            "换脸效果\n\n点「开始换脸」后，换好的画面显示在这里\n观众看到的画面和这里一样（另加对口型延迟）"
         )
         self.preview_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview_placeholder.setObjectName("dropHint")
         host_layout.addWidget(self.preview_placeholder, 1)
-        split.addWidget(self.preview_host)
+        # The face you become on the left, the swapped picture on the right:
+        # both in view at once, nothing opens in a separate window.
+        picture_row = QWidget()
+        picture_layout = QHBoxLayout(picture_row)
+        picture_layout.setContentsMargins(0, 0, 0, 0)
+        picture_layout.setSpacing(8)
+        source_group.setFixedWidth(SOURCE_PANEL_WIDTH)
+        picture_layout.addWidget(source_group)
+        picture_layout.addWidget(self.preview_host, 1)
+        self.picture_row = picture_row
+        split.addWidget(picture_row)
 
         self.translator_area = QWidget()
         self.translator_area.setObjectName("translatorArea")
@@ -789,7 +800,6 @@ class MainWindow(QMainWindow):
         side_layout = QVBoxLayout(side_root)
         side_layout.setContentsMargins(4, 4, 4, 0)
         side_layout.setSpacing(5)
-        side_layout.addWidget(source_group)
         side_layout.addWidget(camera_card)
         side_layout.addWidget(assist_card)
         side_layout.addStretch(1)
@@ -1059,7 +1069,7 @@ class MainWindow(QMainWindow):
             return
         self._side_live = live
         total = max(self.side_split.height(), 760)
-        settings = int(total * (0.25 if live else 0.6))
+        settings = int(total * (0.25 if live else 0.4))
         self.side_split.setSizes([settings, total - settings])
 
     def _arrange_main(self, live: bool) -> None:
