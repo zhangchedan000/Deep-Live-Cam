@@ -103,6 +103,76 @@ class CloseEventShutdownTest(unittest.TestCase):
             window.close()  # must not raise AttributeError
 
 
+class EmbeddedPreviewTest(unittest.TestCase):
+    """The live page hosts the preview inside the main window."""
+
+    def _stubs(self):
+        for p in (
+            patch.object(ui, "get_frame_processors_modules", lambda *_: []),
+            patch.object(ui, "detect_one_face_fast", lambda *_: None),
+            patch.object(ui, "detect_many_faces_fast", lambda *_: None),
+            patch.object(ui, "WORKER_SHUTDOWN_GRACE_MS", 50),
+        ):
+            self.enterContext(p)
+
+    def test_preview_runs_inside_host_and_reports_when_closed(self):
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+        self._stubs()
+        modules.globals.source_path = None
+        modules.globals.map_faces = False
+        _StubCapture.read_delay = 0.01
+        self.addCleanup(setattr, _StubCapture, "read_delay", 0.3)
+        host = QWidget()
+        QVBoxLayout(host)
+        self.addCleanup(host.deleteLater)
+        with patch.object(ui, "VideoCapturer", _StubCapture):
+            preview = ui._open_webcam_preview(0, host)
+        closed = []
+        preview.closed.connect(lambda: closed.append(True))
+        self.assertTrue(preview.embedded and preview.parent() is host)
+        self.assertIs(ui._WEBCAM_PREVIEW, preview)
+        self.assertTrue(ui._live_running())
+        deadline = time.monotonic() + 2
+        while preview._processing_worker.fps == 0 and time.monotonic() < deadline:
+            _APP.processEvents()
+            time.sleep(0.02)
+        status = preview.status()
+        self.assertEqual(status["size"], (16, 16))
+        self.assertFalse(status["reconnecting"])
+        self.assertIsNone(status["vcam"])
+        preview.close()
+        self.assertEqual(closed, [True])
+        self.assertTrue(preview.finished)
+        self.assertIsNone(ui._WEBCAM_PREVIEW)
+        self.assertFalse(ui._live_running())
+        preview.close()  # a second close is harmless
+        self.assertEqual(closed, [True])
+
+    def test_failed_camera_closes_embedded_preview(self):
+        self._stubs()
+
+        class _DeadCapture(_StubCapture):
+            def start(self, width=0, height=0, fps=0):
+                return False
+
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+        host = QWidget()
+        QVBoxLayout(host)
+        self.addCleanup(host.deleteLater)
+        with patch.object(ui, "VideoCapturer", _DeadCapture):
+            preview = ui._open_webcam_preview(0, host)
+        closed = []
+        preview.closed.connect(lambda: closed.append(True))
+        deadline = time.monotonic() + 1
+        while not closed and time.monotonic() < deadline:
+            _APP.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(closed, [True])
+        self.assertFalse(ui._live_running())
+
+
 class ShutdownExitCodeTest(unittest.TestCase):
     """The end-to-end property: a worker that outlives the grace period must
     not take the process down on the way out."""

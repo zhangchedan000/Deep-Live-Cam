@@ -23,7 +23,8 @@ DEFAULTS: Dict[str, Any] = {
     "github_token": "",  # encrypted, see protect()/unprotect()
     "vcam_delay_ms": 0,
     "vbcable_declined": False,
-    "main_geometry": "",  # QWidget.saveGeometry(), base64
+    "main_geometry": "",  # QWidget.saveGeometry(), base64 (old narrow layout, unused)
+    "main_geometry_v2": "",  # the window since the one-page live layout
     "live_preview_geometry": "",
 }
 

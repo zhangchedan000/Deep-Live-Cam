@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -50,6 +51,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSpinBox,
+    QSplitter,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -91,6 +93,9 @@ import json
 
 ROOT_HEIGHT = 810
 ROOT_WIDTH = 500
+FACE_LOST_LABELS = (("freeze", "冻结画面（推荐）"), ("cover", "遮挡画面"), ("off", "显示原画面"))
+LIVE_WIDTH = 1360
+LIVE_HEIGHT = 900
 
 PREVIEW_MAX_HEIGHT = 700
 PREVIEW_MAX_WIDTH = 1200
@@ -315,7 +320,7 @@ def render_video_preview(
 
 
 def _live_running() -> bool:
-    return _WEBCAM_PREVIEW is not None and _WEBCAM_PREVIEW.isVisible()
+    return _WEBCAM_PREVIEW is not None and not _WEBCAM_PREVIEW.finished
 
 
 # ─── persistence ─────────────────────────────────────────────────────────
@@ -622,31 +627,39 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(
             f"{modules.metadata.name} {modules.metadata.version} {modules.metadata.edition}"
         )
-        self.setMinimumSize(420, 420)
-        self.resize(ROOT_WIDTH, min(ROOT_HEIGHT, self.screen().availableGeometry().height() - 64))
-        _restore_geometry(self, "main_geometry")
+        self.setMinimumSize(900, 640)
+        avail = self.screen().availableGeometry()
+        self.resize(min(LIVE_WIDTH, avail.width() - 40), min(LIVE_HEIGHT, avail.height() - 64))
+        _restore_geometry(self, "main_geometry_v2")
 
         self._app_cfg = app_settings.load()
         modules.globals.vcam_delay_ms = self._app_cfg["vcam_delay_ms"]
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        self._build_tabs(scroll)
-        root = QWidget()
-        root.setObjectName("simple")
-        scroll.setWidget(root)
-        layout = QVBoxLayout(root)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(5)
-        layout.addLayout(self._build_image_row(), 1)
-        # Live streaming comes first: it is what this build is used for.
-        layout.addWidget(self._build_assist_card())
-        layout.addWidget(self._build_camera_card())
-        layout.addWidget(self._build_swapper_card())
-        layout.addWidget(self._build_enhancer_card())
-        layout.addWidget(self._build_masking_card())
-        layout.addWidget(self._build_action_card())
+        self._translator = None
+        self._translator_error = None
+        self._translator_parts: dict = {}
+        self._preview = None
+
+        source_group, target_group = self._build_image_row()
+        assist_card = self._build_assist_card()
+        camera_card = self._build_camera_card()
+        swapper_card = self._build_swapper_card()
+        enhancer_card = self._build_enhancer_card()
+        masking_card = self._build_masking_card()
+        action_card = self._build_action_card()
+        live_page = self._build_live_page(source_group, assist_card, camera_card)
+        offline_page = self._build_offline_page(target_group, action_card)
+        advanced_page = self._build_advanced_page(
+            [self._camera_adv_card, swapper_card, enhancer_card, masking_card]
+        )
+        self._build_tabs(live_page, offline_page, advanced_page)
         self._restore_source_preview()
         self._refresh_face_library()
+        self._status_timer = QTimer(self)
+        self._status_timer.timeout.connect(self._update_live_status)
+        self._status_timer.start(500)
+        self._update_live_status()
+        if self._app_cfg["translator_enabled"]:
+            QTimer.singleShot(0, self._ensure_translator)
 
         self.statusBar().showMessage(_("Ready"))
         footer = QLabel("deeplivecam.net")
@@ -660,47 +673,177 @@ class MainWindow(QMainWindow):
         self.btn_destroy.clicked.connect(self.close)
         self.statusBar().addPermanentWidget(self.btn_destroy)
 
-    # ── tabs: 实时换脸 / 直播同传 / 设置 ─────────────────────────────────
-    TRANSLATOR_MIN_SIZE = (1180, 760)
+    # ── pages: 直播 / 离线换脸 / 设置 ─────────────────────────────────────
 
-    def _build_tabs(self, face_page: QWidget) -> None:
+    def _build_live_page(self, source_group, assist_card, camera_card) -> QWidget:
+        """Everything a stream needs on one page: picture, face, voice, comments."""
+        from live_translator import theme as translator_theme
+
+        page = QWidget()
+        page.setObjectName("livePage")
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(10, 8, 10, 6)
+        outer.setSpacing(6)
+
+        # Status lights and the two big buttons.
+        bar_holder = QWidget()
+        bar_holder.setStyleSheet(translator_theme.stylesheet())
+        bar = QHBoxLayout(bar_holder)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
+        self.pill_camera, self.pill_face, self.pill_vcam = QLabel(), QLabel(), QLabel()
+        for pill in (self.pill_camera, self.pill_face, self.pill_vcam):
+            pill.setObjectName("pill")
+            bar.addWidget(pill)
+        self._translator_header_slot = QHBoxLayout()
+        self._translator_header_slot.setContentsMargins(0, 0, 0, 0)
+        bar.addLayout(self._translator_header_slot, 1)
+        self.btn_go_live = QPushButton("一键开播")
+        self.btn_go_live.setObjectName("primary")
+        self.btn_go_live.setToolTip("同时开始换脸、语音翻译，并连接弹幕（填了 TikTok 用户名时）")
+        self.btn_go_live.clicked.connect(self._on_go_live)
+        self.btn_stop_all = QPushButton("全部停止")
+        self.btn_stop_all.setToolTip("停止换脸、语音翻译和弹幕")
+        self.btn_stop_all.clicked.connect(self._on_stop_all)
+        bar.addWidget(self.btn_go_live)
+        bar.addWidget(self.btn_stop_all)
+        outer.addWidget(bar_holder)
+        self._translator_alert_slot = QVBoxLayout()
+        self._translator_alert_slot.setContentsMargins(0, 0, 0, 0)
+        outer.addLayout(self._translator_alert_slot)
+
+        main = QSplitter(Qt.Orientation.Horizontal)
+        main.setChildrenCollapsible(False)
+        split = self.live_splitter = QSplitter(Qt.Orientation.Vertical)
+        split.setChildrenCollapsible(False)
+
+        self.preview_host = QFrame()
+        self.preview_host.setObjectName("previewHost")
+        self.preview_host.setMinimumSize(320, 220)
+        host_layout = QVBoxLayout(self.preview_host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        self.preview_placeholder = QLabel(
+            "点「开始换脸」后，换脸画面显示在这里\n\n观众看到的画面和这里一样（另加对口型延迟）"
+        )
+        self.preview_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_placeholder.setObjectName("dropHint")
+        host_layout.addWidget(self.preview_placeholder, 1)
+        split.addWidget(self.preview_host)
+
+        self.translator_area = QWidget()
+        self.translator_area.setObjectName("translatorArea")
+        self.translator_area.setStyleSheet(translator_theme.stylesheet())
+        self.translator_area.setFont(translator_theme.base_font())
+        area_layout = QVBoxLayout(self.translator_area)
+        area_layout.setContentsMargins(0, 0, 0, 0)
+        area_layout.setSpacing(6)
+        split.addWidget(self.translator_area)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([520, 330])
+        self.translator_area.setVisible(self._app_cfg["translator_enabled"])
+        main.addWidget(split)
+
+        self.side_tabs = QTabWidget()
+        self.side_tabs.setDocumentMode(True)
+        self.side_tabs.setMinimumWidth(380)
+        side = QScrollArea()
+        side.setWidgetResizable(True)
+        side_root = QWidget()
+        side_root.setObjectName("simple")
+        side_layout = QVBoxLayout(side_root)
+        side_layout.setContentsMargins(4, 4, 4, 0)
+        side_layout.setSpacing(5)
+        source_group.setMaximumHeight(230)
+        side_layout.addWidget(source_group)
+        side_layout.addWidget(camera_card)
+        side_layout.addWidget(assist_card)
+        side_layout.addStretch(1)
+        side.setWidget(side_root)
+        self.side_tabs.addTab(side, "换脸设置")
+        self.comments_host = QWidget()
+        self.comments_host.setStyleSheet(translator_theme.stylesheet())
+        self.comments_host.setFont(translator_theme.base_font())
+        QVBoxLayout(self.comments_host).setContentsMargins(0, 4, 0, 0)
+        self.side_tabs.addTab(self.comments_host, "直播弹幕")
+        self.side_tabs.setTabVisible(1, self._app_cfg["translator_enabled"])
+        main.addWidget(self.side_tabs)
+        main.setStretchFactor(0, 3)
+        main.setStretchFactor(1, 0)
+        main.setSizes([920, 420])
+        split = main
+        outer.addWidget(split, 1)
+        return page
+
+    def _build_offline_page(self, target_group, action_card) -> QWidget:
+        page = QScrollArea()
+        page.setWidgetResizable(True)
+        root = QWidget()
+        root.setObjectName("simple")
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(10, 8, 10, 8)
+        hint = QLabel("给图片或视频换脸，源脸用「直播」页选好的那张。不影响直播。")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        row = QHBoxLayout()
+        row.addWidget(target_group, 1)
+        row.addWidget(self.btn_swap, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(row, 1)
+        layout.addWidget(action_card)
+        page.setWidget(root)
+        return page
+
+    def _build_advanced_page(self, cards) -> QWidget:
+        page = QScrollArea()
+        page.setWidgetResizable(True)
+        root = QWidget()
+        root.setObjectName("simple")
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(6)
+        for card in cards:
+            layout.addWidget(card)
+        layout.addStretch(1)
+        page.setWidget(root)
+        return page
+
+    def _build_tabs(self, live_page: QWidget, offline_page: QWidget, advanced_page: QWidget) -> None:
         from modules.settings_page import SettingsPage
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(face_page, "实时换脸")
+        self.tabs.addTab(live_page, "直播")
+        self.tabs.addTab(offline_page, "离线换脸")
+        self.settings_tabs = QTabWidget()
+        self.settings_tabs.setDocumentMode(True)
+        self.settings_page = SettingsPage(self.close, is_live=_live_running)
+        self.settings_page.translator_toggled.connect(self._set_translator_enabled)
+        self.settings_tabs.addTab(self.settings_page, "常规")
+        self.settings_tabs.addTab(advanced_page, "换脸高级")
         self._translator_host = QWidget()
         self._translator_host.setObjectName("translatorHost")
         QVBoxLayout(self._translator_host).setContentsMargins(0, 0, 0, 0)
-        self._translator = None
-        self._translator_error = None
-        self.tabs.addTab(self._translator_host, "直播同传")
-        self.settings_page = SettingsPage(self.close, is_live=_live_running)
-        self.settings_page.translator_toggled.connect(self._set_translator_enabled)
-        self.tabs.addTab(self.settings_page, "设置")
-        self.tabs.setTabVisible(1, self._app_cfg["translator_enabled"])
-        self._size_before_translator = None
+        self.settings_tabs.addTab(self._translator_host, "直播同传")
+        self.settings_tabs.setTabVisible(2, self._app_cfg["translator_enabled"])
+        self.tabs.addTab(self.settings_tabs, "设置")
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.settings_tabs.currentChanged.connect(lambda _i: self._on_tab_changed(self.tabs.currentIndex()))
         self.setCentralWidget(self.tabs)
 
     def _on_tab_changed(self, index: int) -> None:
-        if self.tabs.widget(index) is self._translator_host:
-            self._ensure_translator()
-            want_w, want_h = self.TRANSLATOR_MIN_SIZE
-            avail = self.screen().availableGeometry()
-            want_w, want_h = min(want_w, avail.width() - 40), min(want_h, avail.height() - 64)
-            if self.width() < want_w or self.height() < want_h:
-                self._size_before_translator = self.size()
-                self.resize(max(self.width(), want_w), max(self.height(), want_h))
-        elif self._size_before_translator is not None and not self.isMaximized():
-            self.resize(self._size_before_translator)
-            self._size_before_translator = None
-        if self.tabs.widget(index) is self.settings_page:
-            self.settings_page.refresh_devices()
+        if self.tabs.widget(index) is self.settings_tabs:
+            if self.settings_tabs.currentWidget() is self.settings_page:
+                self.settings_page.refresh_devices()
+
+    def _show_translator_settings(self) -> None:
+        self.tabs.setCurrentWidget(self.settings_tabs)
+        self.settings_tabs.setCurrentWidget(self._translator_host)
 
     def _ensure_translator(self) -> None:
-        """Build the translator the first time its tab is opened."""
+        """Build the translator and put its live controls on the live page."""
         if self._translator is not None or self._translator_error is not None:
+            return
+        if not self._app_cfg["translator_enabled"]:
             return
         layout = self._translator_host.layout()
         try:
@@ -709,16 +852,26 @@ class MainWindow(QMainWindow):
 
             window = TranslatorWindow(embedded=True)
             window.setWindowFlags(Qt.WindowType.Widget)
-            # Its minimum size would hold the whole window wide on the other
-            # tabs too; the tab switch enlarges the window instead.
             window.setMinimumSize(0, 0)
             window.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-            # Its own look, scoped to its own widgets.
             window.setStyleSheet(translator_theme.stylesheet())
             window.setFont(translator_theme.base_font())
+            parts = window.detach_live_parts()
+            self._translator_header_slot.addWidget(parts["header"], 1)
+            self._translator_alert_slot.addWidget(parts["alarm"])
+            self._translator_alert_slot.addWidget(parts["banner"])
+            area = self.translator_area.layout()
+            area.addWidget(parts["control"])
+            area.addWidget(parts["phrases"])
+            area.addWidget(parts["subtitles"], 1)
+            self.comments_host.layout().addWidget(parts["comments"], 1)
+            self.side_tabs.setTabVisible(1, True)
+            window.page_requested.connect(self._show_translator_settings)
             layout.addWidget(window)
             window.show()
             self._translator = window
+            self._translator_parts = parts
+            self.translator_area.show()
         except Exception as exc:  # e.g. a missing audio driver: keep face swap usable
             import traceback
 
@@ -727,11 +880,17 @@ class MainWindow(QMainWindow):
             label = QLabel(f"直播同传启动失败：{exc}\n\n可以在「设置」里先关闭直播同传，实时换脸不受影响。")
             label.setWordWrap(True)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(label)
+            self.translator_area.layout().addWidget(label)
+            self.translator_area.show()
 
     def _set_translator_enabled(self, on: bool) -> None:
-        self.tabs.setTabVisible(1, on)
-        if not on:
+        self._app_cfg["translator_enabled"] = on
+        self.settings_tabs.setTabVisible(2, on)
+        self.translator_area.setVisible(on)
+        self.side_tabs.setTabVisible(1, on)
+        if on:
+            self._ensure_translator()
+        else:
             self._shutdown_translator()
 
     def _shutdown_translator(self) -> None:
@@ -740,15 +899,90 @@ class MainWindow(QMainWindow):
                 self._translator.shutdown()
             except Exception:
                 pass
+            for widget in self._translator_parts.values():
+                widget.setParent(None)
+                widget.deleteLater()
+            self._translator_parts = {}
             self._translator.setParent(None)
             self._translator.deleteLater()
             self._translator = None
         self._translator_error = None
-        layout = self._translator_host.layout()
-        while layout.count():
-            item = layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        for layout in (self._translator_host.layout(), self.translator_area.layout(), self.comments_host.layout()):
+            while layout.count():
+                item = layout.takeAt(0)
+                if item.widget() is not None:
+                    item.widget().deleteLater()
+
+    # ── live status lights and one-click start ──────────────────────────
+
+    def _set_pill(self, pill: QLabel, name: str, state: str, text: str) -> None:
+        from live_translator import theme as translator_theme
+
+        color = translator_theme.STATE_COLORS.get(state, translator_theme.MUTED)
+        pill.setText(f"<span style='color:{color};'>●</span>&nbsp; {name}：{text}")
+
+    def _update_live_status(self) -> None:
+        preview = _WEBCAM_PREVIEW
+        running = preview is not None and not preview.finished
+        if hasattr(self, "btn_live"):
+            self.btn_live.setText("停止换脸" if running else "开始换脸")
+            self.btn_live.setProperty("running", running)
+        if not running:
+            self._set_pill(self.pill_camera, "摄像头", "idle", "未开始")
+            self._set_pill(self.pill_face, "换脸", "idle", "未开始")
+            vcam_text = "开播时输出" if modules.globals.virtual_camera else "关"
+            self._set_pill(self.pill_vcam, "虚拟摄像头", "idle", vcam_text)
+            return
+        st = preview.status()
+        if st["reconnecting"]:
+            self._set_pill(self.pill_camera, "摄像头", "reconnecting", "断开，重连中")
+        else:
+            w, h = st["size"]
+            self._set_pill(self.pill_camera, "摄像头", "live", f"{w}x{h} · {st['fps']:.0f} 帧")
+        if st["face_hidden"]:
+            self._set_pill(self.pill_face, "换脸", "warning", "没检测到脸，已遮挡")
+        elif st["face_found"]:
+            self._set_pill(self.pill_face, "换脸", "live", "换脸中")
+        else:
+            self._set_pill(self.pill_face, "换脸", "connecting", "等待人脸")
+        vcam = st["vcam"]
+        if vcam is None:
+            self._set_pill(self.pill_vcam, "虚拟摄像头", "idle", "关")
+        elif not vcam[0]:
+            self._set_pill(self.pill_vcam, "虚拟摄像头", "connecting", "启动中")
+        elif vcam[1]:
+            self._set_pill(self.pill_vcam, "虚拟摄像头", "live", "输出中")
+        else:
+            self._set_pill(self.pill_vcam, "虚拟摄像头", "fatal", "不可用")
+
+    def _on_go_live(self) -> None:
+        if not _live_running():
+            self._on_live()
+        if self._translator is not None:
+            self._translator.start_translation()
+            self._translator.start_comments()
+        self._update_live_status()
+
+    def _on_stop_all(self) -> None:
+        self._stop_live()
+        if self._translator is not None:
+            self._translator.stop_translation()
+            self._translator.stop_comments()
+        self._update_live_status()
+
+    def _stop_live(self) -> None:
+        preview = _WEBCAM_PREVIEW
+        if preview is not None:
+            preview.close()
+
+    def _on_preview_closed(self) -> None:
+        preview = self.sender()
+        if isinstance(preview, QWidget):
+            preview.setParent(None)
+            preview.deleteLater()
+        self._preview = None
+        self.preview_placeholder.show()
+        self._update_live_status()
 
     def startup_checks(self) -> None:
         """After the window shows: install OBS if it is missing, offer
@@ -796,9 +1030,7 @@ class MainWindow(QMainWindow):
             return
         _RECENT_SOURCE_DIR = os.path.dirname(path)
 
-    def _build_image_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(6)
+    def _build_image_row(self):
 
         def panel(title, placeholder, button_text, select, load, allow_video=False):
             group = _MediaGroup(_(title), allow_video)
@@ -836,10 +1068,7 @@ class MainWindow(QMainWindow):
             self._on_select_target, self._load_target, allow_video=True,
         )
         self.btn_select_target.setToolTip(_("Choose the target image or video to apply face swap to"))
-        row.addWidget(source, 1)
-        row.addWidget(self.btn_swap)
-        row.addWidget(target, 1)
-        return row
+        return source, target
 
     def _switch(self, field, label, tip):
         switch = _Switch(_(label), getattr(modules.globals, field), _(tip))
@@ -1190,10 +1419,16 @@ class MainWindow(QMainWindow):
         self.set_status(_("Preset applied (next Live start):") + f" {_(preset.name)}")
 
     def _build_camera_card(self) -> QGroupBox:
-        card = QGroupBox(_("Live Settings"))
+        """The live page's camera card: camera, the swap button, the switches a
+        stream needs. Everything else goes to a card on the settings page."""
+        card = QGroupBox("摄像头和换脸")
         grid = QGridLayout(card)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(6)
+        adv = self._camera_adv_card = QGroupBox("直播画面（高级）")
+        adv_grid = QGridLayout(adv)
+        adv_grid.setHorizontalSpacing(8)
+        adv_grid.setVerticalSpacing(6)
 
         self.cb_camera = _ComboBox()
         self.cb_camera.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
@@ -1207,13 +1442,13 @@ class MainWindow(QMainWindow):
         self.btn_refresh.clicked.connect(self._refresh_cameras)
         grid.addWidget(self.btn_refresh, 0, 4, alignment=Qt.AlignmentFlag.AlignRight)
 
-        self.btn_live = QPushButton(_("Live"))
+        self.btn_live = QPushButton("开始换脸")
         self.btn_live.setObjectName("primary")
         self.btn_live.setToolTip(_("Start real-time face swap using webcam"))
-        self.btn_live.clicked.connect(self._on_live)
+        self.btn_live.clicked.connect(self._on_live_toggle)
         self._refresh_cameras()
 
-        grid.addWidget(QLabel(_("Resolution:")), 1, 0)
+        adv_grid.addWidget(QLabel(_("Resolution:")), 1, 0)
         self.cb_resolution = _ComboBox()
         # 640x480 is native on virtually every webcam and the safest 30fps
         # mode on USB 2.0. Higher tiers are 16:9 and useful when the camera
@@ -1238,8 +1473,8 @@ class MainWindow(QMainWindow):
             "30fps choice. qHD often works too. HD/FHD typically drop to "
             "~10fps on USB 2.0 webcams due to isochronous bandwidth limits."
         ))
-        grid.addWidget(self.cb_resolution, 1, 1)
-        grid.addWidget(QLabel(_("Det size:")), 1, 2)
+        adv_grid.addWidget(self.cb_resolution, 1, 1)
+        adv_grid.addWidget(QLabel(_("Det size:")), 1, 2)
         self.cb_det_size = _ComboBox()
         self._det_size_options = [160, 320, 640]
         for v in self._det_size_options:
@@ -1259,7 +1494,7 @@ class MainWindow(QMainWindow):
             "Face detection input resolution. Lower = faster, less accurate at "
             "distance. Changes take effect on next face analyser init."
         ))
-        grid.addWidget(self.cb_det_size, 1, 3, 1, 2)
+        adv_grid.addWidget(self.cb_det_size, 1, 3, 1, 2)
 
         self.sw_async_swap = self._switch(
             "live_async_swap", "Async swap",
@@ -1282,8 +1517,21 @@ class MainWindow(QMainWindow):
         toggles = QHBoxLayout()
         toggles.addWidget(self.sw_show_fps, 1)
         toggles.addWidget(self.sw_async_swap, 1)
-        grid.addLayout(toggles, 2, 0, 1, 5)
-        grid.addWidget(self.sw_virtual_camera, 3, 0, 1, 5)
+        adv_grid.addLayout(toggles, 2, 0, 1, 5)
+        self.cb_face_lost = _ComboBox()
+        for key, label in FACE_LOST_LABELS:
+            self.cb_face_lost.addItem(label, key)
+        self.cb_face_lost.setCurrentIndex(max(0, self.cb_face_lost.findData(modules.globals.face_lost_mode)))
+        self.cb_face_lost.setToolTip(
+            "低头、转身、手挡住脸时，模型找不到你的脸。\n"
+            "冻结画面：先停在上一帧换好脸的画面，超过 2 秒改成马赛克，观众始终看不到你的真脸。\n"
+            "遮挡画面：马上打马赛克。\n"
+            "显示原画面：不做处理（会露出真脸）。"
+        )
+        self.cb_face_lost.currentIndexChanged.connect(self._on_face_lost_change)
+        grid.addWidget(QLabel("没检测到脸时："), 3, 0)
+        grid.addWidget(self.cb_face_lost, 3, 1, 1, 4)
+        grid.addWidget(self.sw_virtual_camera, 2, 0, 1, 5)
         delay_row = QHBoxLayout()
         delay_label = QLabel(_("Lip-sync delay:"))
         self.sp_vcam_delay = QSpinBox()
@@ -1307,7 +1555,15 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.btn_live, 5, 0, 1, 5)
         grid.setColumnStretch(1, 2)
         grid.setColumnStretch(3, 1)
+        adv_grid.setColumnStretch(1, 2)
+        adv_grid.setColumnStretch(3, 1)
         return card
+
+    def _on_face_lost_change(self, index: int) -> None:
+        mode = self.cb_face_lost.itemData(index)
+        if mode:
+            modules.globals.face_lost_mode = mode
+            save_switch_states()
 
     def _on_vcam_delay(self, value: int) -> None:
         modules.globals.vcam_delay_ms = int(value)
@@ -1558,6 +1814,12 @@ class MainWindow(QMainWindow):
             _PREVIEW.refresh_frame(0)
             _PREVIEW.show()
 
+    def _on_live_toggle(self) -> None:
+        if _live_running():
+            self._stop_live()
+        else:
+            self._on_live()
+
     def _on_live(self) -> None:
         idx = self.cb_camera.currentIndex()
         if idx < 0 or idx >= len(self._camera_indices):
@@ -1576,16 +1838,22 @@ class MainWindow(QMainWindow):
             from modules.processors.frame.face_swapper import get_face_swapper
             get_face_analyser()
             get_face_swapper()
-            _open_webcam_preview(camera_index)
+            self.preview_placeholder.hide()
+            preview = _open_webcam_preview(camera_index, self.preview_host)
+            if preview.finished:
+                self.preview_placeholder.show()
+            else:
+                self._preview = preview
+                preview.closed.connect(self._on_preview_closed)
+            self._update_live_status()
         else:
             modules.globals.source_target_map = []
             _open_live_mapper_dialog(camera_index, modules.globals.source_target_map)
 
     def closeEvent(self, event):
-        # Remember the size the user chose, not the one the translator tab forced.
-        if self._size_before_translator is not None and not self.isMaximized():
-            self.resize(self._size_before_translator)
-        _save_geometry(self, "main_geometry")
+        _save_geometry(self, "main_geometry_v2")
+        self._status_timer.stop()
+        self._stop_live()
         self._shutdown_translator()
         # Treat OS-level close as Destroy click
         self._destroy_cb()
@@ -1597,7 +1865,7 @@ def _update_tumbler(var: str, value: bool) -> None:
     save_switch_states()
     # If we're currently in a live preview, refresh frame processors so
     # toggling enhancers takes effect immediately.
-    if _WEBCAM_PREVIEW is not None and _WEBCAM_PREVIEW.isVisible():
+    if _live_running():
         get_frame_processors_modules(modules.globals.frame_processors)
 
 
@@ -1708,6 +1976,7 @@ class _CaptureWorker(QThread):
         self._stop = stop_event
         self._reopen = reopen
         self.reconnects = 0
+        self.reconnecting = False
 
     @property
     def cap(self):
@@ -1718,6 +1987,7 @@ class _CaptureWorker(QThread):
         height = int(getattr(self._cap, "actual_height", 0) or 720)
         placeholder = reconnecting_frame(width, height)
         update_status("Camera disconnected, reconnecting...")
+        self.reconnecting = True
         try:
             self._cap.release()
         except Exception:
@@ -1734,6 +2004,7 @@ class _CaptureWorker(QThread):
             if cap is not None:
                 self._cap = cap
                 self.reconnects += 1
+                self.reconnecting = False
                 update_status("Camera reconnected")
                 return True
         return False
@@ -1784,6 +2055,10 @@ class _ProcessingWorker(QThread):
         self._pq = processed_queue
         self._stop = stop_event
         self._fps = camera_fps
+        # Read by the UI thread for the status lights.
+        self.fps = 0.0
+        self.face_hidden = False
+        self.face_found = False
 
     def run(self) -> None:
         frame_processors = get_frame_processors_modules(modules.globals.frame_processors)
@@ -1950,6 +2225,11 @@ class _ProcessingWorker(QThread):
                     temp_frame = guard.filter(
                         temp_frame, swapped, time.monotonic(), modules.globals.face_lost_mode
                     )
+                    self.face_found = swapped
+                    self.face_hidden = guard.hiding
+                else:
+                    self.face_found = cached_target_face is not None or bool(cached_many_faces)
+                    self.face_hidden = False
             else:
                 modules.globals.target_path = None
                 # Single-face state goes stale while map-faces runs: resume
@@ -1974,6 +2254,7 @@ class _ProcessingWorker(QThread):
             frame_count += 1
             if current_time - prev_time >= fps_update_interval:
                 fps = frame_count / (current_time - prev_time)
+                self.fps = fps
                 frame_count = 0
                 prev_time = current_time
 
@@ -2000,12 +2281,20 @@ class _ProcessingWorker(QThread):
 
 
 class WebcamPreviewWindow(QWidget):
-    def __init__(self, camera_index: CameraIndex):
-        super().__init__()
+    """The live preview: a window of its own, or embedded in the live page
+    when a parent is given. ``closed`` fires once it has shut down."""
+
+    closed = Signal()
+
+    def __init__(self, camera_index: CameraIndex, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.embedded = parent is not None
+        self.finished = False
         self.setObjectName("preview")
         self.setWindowTitle("Live Preview")
-        self.resize(PREVIEW_DEFAULT_WIDTH, PREVIEW_DEFAULT_HEIGHT)
-        _restore_geometry(self, "live_preview_geometry")
+        if not self.embedded:
+            self.resize(PREVIEW_DEFAULT_WIDTH, PREVIEW_DEFAULT_HEIGHT)
+            _restore_geometry(self, "live_preview_geometry")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self._image_label = QLabel()
@@ -2106,8 +2395,29 @@ class WebcamPreviewWindow(QWidget):
                 ),
             )
 
+    def status(self) -> dict:
+        """For the status lights: camera, face and virtual camera state."""
+        capture = getattr(self, "_capture_worker", None)
+        processing = getattr(self, "_processing_worker", None)
+        cap = capture.cap if capture is not None else getattr(self, "_cap", None)
+        vcam = getattr(self, "_vcam", None)
+        return {
+            "running": not self.finished and processing is not None,
+            "reconnecting": bool(capture is not None and capture.reconnecting),
+            "size": (int(getattr(cap, "actual_width", 0) or 0), int(getattr(cap, "actual_height", 0) or 0)),
+            "fps": processing.fps if processing is not None else 0.0,
+            "face_found": bool(processing is not None and processing.face_found),
+            "face_hidden": bool(processing is not None and processing.face_hidden),
+            "vcam": None if vcam is None else (getattr(self, "_vcam_reported", False), bool(getattr(vcam, "device", None)), getattr(vcam, "error", None)),
+        }
+
     def closeEvent(self, event) -> None:
-        _save_geometry(self, "live_preview_geometry")
+        if self.finished:
+            event.accept()
+            return
+        self.finished = True
+        if not self.embedded:
+            _save_geometry(self, "live_preview_geometry")
         # __init__ can bail out before these exist (e.g. the camera fails to open),
         # and closeEvent still runs.
         stop_event = getattr(self, "_stop_event", None)
@@ -2152,6 +2462,7 @@ class WebcamPreviewWindow(QWidget):
         if _WEBCAM_PREVIEW is self:
             _WEBCAM_PREVIEW = None
         event.accept()
+        self.closed.emit()
 
 
 def _show_notice(parent: Optional[QWidget], title: str, html: str) -> None:
@@ -2182,12 +2493,18 @@ def _check_gpu(parent: QWidget) -> None:
     )
 
 
-def _open_webcam_preview(camera_index: CameraIndex) -> None:
+def _open_webcam_preview(camera_index: CameraIndex, host: Optional[QWidget] = None) -> "WebcamPreviewWindow":
+    """Start the live preview, inside ``host``'s layout when given."""
     global _WEBCAM_PREVIEW
     if _WEBCAM_PREVIEW is not None:
         _WEBCAM_PREVIEW.close()
-    _WEBCAM_PREVIEW = WebcamPreviewWindow(camera_index)
-    _WEBCAM_PREVIEW.show()
+    preview = WebcamPreviewWindow(camera_index, host)
+    if host is not None and host.layout() is not None and not preview.finished:
+        host.layout().addWidget(preview, 1)
+    # The camera may have failed in __init__ (it then closes itself).
+    _WEBCAM_PREVIEW = None if preview.finished else preview
+    preview.show()
+    return preview
 
 
 # ─── mapper dialogs (image/video + live) ────────────────────────────────

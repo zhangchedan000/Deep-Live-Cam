@@ -164,8 +164,13 @@ class _Enroller(QObject):
 
 
 class MainWindow(QMainWindow):
+    # Embedded: a settings page (术语表 / 快捷话 / 音色 / 设置) wants to be seen;
+    # the host switches to wherever it put this window.
+    page_requested = Signal()
+
     def __init__(self, embedded: bool = False):
         super().__init__()
+        self._live_external = False
         # embedded: shown as a tab inside the Deep-Live-Cam window. That app
         # owns the window, its geometry and software updates.
         self.embedded = embedded
@@ -235,13 +240,18 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(root)
         outer.setContentsMargins(18, 14, 18, 14)
         outer.setSpacing(10)
-        outer.addLayout(self._build_header())
+        self.header_widget = QWidget()
+        header = self._build_header()
+        header.setContentsMargins(0, 0, 0, 0)
+        self.header_widget.setLayout(header)
+        outer.addWidget(self.header_widget)
         outer.addWidget(self._build_banner())
         outer.addWidget(self._build_alarm())
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_live_tab(), "直播")
+        self.live_page = self._build_live_tab()
+        self.tabs.addTab(self.live_page, "直播")
         self.tabs.addTab(self._build_glossary_tab(), "术语表")
         self.tabs.addTab(scrollable(self._build_phrases_tab()), "快捷话")
         self._voice_page = scrollable(self._build_voice_tab())
@@ -279,10 +289,73 @@ class MainWindow(QMainWindow):
         self._on_voice_provider()
         self._loading = False
         if voice_providers.problem(self.cfg):
-            self.tabs.setCurrentWidget(self._settings_page)
+            self.show_tab(self._settings_page, request=False)
         # 启动后悄悄查一次更新（开发版没有版本号，不查）
         if not embedded and self.cfg["auto_check_update"] and updater.parse_version(VERSION):
             QTimer.singleShot(2500, lambda: self._check_update(manual=False))
+
+    # ------------------------------------------------------------------ 嵌入 Deep-Live-Cam
+    def _live_shown(self) -> bool:
+        return self._live_external or self.tabs.currentIndex() == 0
+
+    def show_tab(self, page: QWidget, request: bool = True) -> None:
+        """Show one of the settings pages; embedded, also ask the host to show us."""
+        self.tabs.setCurrentWidget(page)
+        if request and self.embedded:
+            self.page_requested.emit()
+
+    def detach_live_parts(self) -> dict:
+        """Hand the live controls to the host's own live page.
+
+        Returns the widgets (header, alarm, banner, control card, phrase strip,
+        subtitles + comments splitter); the 直播 tab is removed from this
+        window, which keeps the settings tabs. Signals stay connected: the
+        widgets are only reparented by the host's layouts.
+        """
+        self._live_external = True
+        index = self.tabs.indexOf(self.live_page)
+        if index >= 0:
+            self.tabs.removeTab(index)
+        self.title_label.hide()
+        self.header_version_label.hide()
+        # Devices and pickup fold away; the page shows the essentials.
+        self.audio_toggle.show()
+        self.audio_toggle.setChecked(False)
+        # Chinese and English side by side: the host's picture needs the height.
+        self.subtitle_splitter.setOrientation(Qt.Horizontal)
+        parts = {
+            "header": self.header_widget,
+            "alarm": self.alarm,
+            "banner": self.banner,
+            "control": self.live_control,
+            "phrases": self.phrase_strip,
+            "subtitles": self.subtitle_splitter,
+            "comments": self.comment_pane,
+        }
+        return parts
+
+    def is_translating(self) -> bool:
+        return self.engine.is_running()
+
+    def comments_connected(self) -> bool:
+        return self.comment_engine.is_running()
+
+    def start_translation(self) -> None:
+        if not self.engine.is_running() and self.start_btn.isEnabled():
+            self._toggle_run()
+
+    def stop_translation(self) -> None:
+        if self.engine.is_running() and self.start_btn.isEnabled():
+            self._toggle_run()
+
+    def start_comments(self) -> None:
+        """Connect comments if a TikTok username is filled in."""
+        if not self.comment_engine.is_running() and self.cfg.get("tiktok_username") and self.comment_btn.isEnabled():
+            self._toggle_comments()
+
+    def stop_comments(self) -> None:
+        if self.comment_engine.is_running() and self.comment_btn.isEnabled():
+            self._toggle_comments()
 
     # ------------------------------------------------------------------ 窗口大小和位置
     def _restore_window(self) -> None:
@@ -298,9 +371,9 @@ class MainWindow(QMainWindow):
 
     def _apply_saved_splits(self, attempt: int = 0) -> None:
         """恢复分隔条的位置。必须等「直播」页真正显示出来、排好版之后再做，否则位置会被算歪。"""
-        if self._splits_applied or self.tabs.currentIndex() != 0:
+        if self._splits_applied or self._live_external or not self._live_shown():
             return
-        laid_out = self.main_splitter.isVisible() and self.main_splitter.width() > self.width() * 0.6
+        laid_out = self.main_splitter.isVisible() and self.main_splitter.width() > self.main_splitter.window().width() * 0.6
         if not laid_out:
             if attempt < 40:  # 还没排好版：稍等再试，最多等一秒多
                 QTimer.singleShot(30, lambda: self._apply_saved_splits(attempt + 1))
@@ -321,7 +394,7 @@ class MainWindow(QMainWindow):
         只在「直播」页显示着、并且上次的位置已经恢复之后才记：页面没显示时尺寸读出来是 0，
         还没恢复时读到的是默认位置，这两种情况都不能拿来覆盖之前记住的位置。
         """
-        if not self._splits_applied or self.tabs.currentIndex() != 0:
+        if not self._splits_applied or self._live_external or not self._live_shown():
             return
         for splitter, key in ((self.main_splitter, "split_main"), (self.subtitle_splitter, "split_subtitles")):
             sizes = splitter.sizes()
@@ -349,9 +422,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ 顶部
     def _build_header(self) -> QHBoxLayout:
         row = QHBoxLayout()
-        title = QLabel(APP_TITLE)
+        title = self.title_label = QLabel(APP_TITLE)
         title.setObjectName("appTitle")
-        version = QLabel(VERSION)
+        version = self.header_version_label = QLabel(VERSION)
         version.setObjectName("appVersion")
         self.saved_label = QLabel("")
         self.saved_label.setProperty("muted", True)
@@ -442,6 +515,7 @@ class MainWindow(QMainWindow):
 
         # 控制区
         control, control_layout = make_card()
+        self.live_control = control
         row = QHBoxLayout()
         row.setSpacing(12)
         self.start_btn = QPushButton("开始翻译")
@@ -489,11 +563,36 @@ class MainWindow(QMainWindow):
         status_box.addWidget(self.usage_label)
         status_box.addWidget(self.voice_label)
 
+        self.live_provider_box = QComboBox()
+        for key in voice_providers.NAMES:
+            self.live_provider_box.addItem(voice_providers.NAMES[key], key)
+        self.live_provider_box.setCurrentIndex(max(0, self.live_provider_box.findData(self.cfg["voice_provider"])))
+        self.live_provider_box.setToolTip("语音翻译用哪家服务。账号在「设置 → 直播同传」里填。")
+        self.live_provider_box.setMinimumWidth(150)
+        provider_col = QVBoxLayout()
+        provider_col.setSpacing(2)
+        provider_caption = QLabel("翻译模型")
+        provider_caption.setObjectName("fieldLabel")
+        provider_col.addWidget(provider_caption)
+        provider_col.addWidget(self.live_provider_box)
+        self.audio_toggle = QPushButton("音频设置")
+        self.audio_toggle.setCheckable(True)
+        self.audio_toggle.setChecked(True)
+        self.audio_toggle.setToolTip("麦克风、英文输出到哪、监听耳机、收音放大")
+        self.audio_toggle.hide()
+
+        row.addLayout(provider_col)
         row.addWidget(self.start_btn)
         row.addWidget(self.passthrough_btn)
         row.addSpacing(8)
         row.addLayout(status_box, 1)
+        row.addWidget(self.audio_toggle)
         control_layout.addLayout(row)
+        self.audio_box = QWidget()
+        audio_layout = QVBoxLayout(self.audio_box)
+        audio_layout.setContentsMargins(0, 0, 0, 0)
+        audio_layout.setSpacing(10)
+        self.audio_toggle.toggled.connect(self.audio_box.setVisible)
 
         # 设备
         devices = QHBoxLayout()
@@ -522,7 +621,7 @@ class MainWindow(QMainWindow):
         buttons_row.addWidget(self.refresh_btn)
         refresh_col.addLayout(buttons_row)
         devices.addLayout(refresh_col)
-        control_layout.addLayout(devices)
+        audio_layout.addLayout(devices)
 
         # 收音：放大倍数（本机立即生效）+ 说话检测灵敏度（服务器端）
         pickup = QHBoxLayout()
@@ -548,7 +647,8 @@ class MainWindow(QMainWindow):
         self.sensitivity_box.currentIndexChanged.connect(self._changed)
         pickup.addLayout(field("麦克风声音放大", boost_holder), 2)
         pickup.addLayout(field("说话检测灵敏度", self.sensitivity_box), 1)
-        control_layout.addLayout(pickup)
+        audio_layout.addLayout(pickup)
+        control_layout.addWidget(self.audio_box)
         self.output_hint = muted("")
         self.output_hint.setStyleSheet(f"color:{theme.WARNING};")
         control_layout.addWidget(self.output_hint)
@@ -578,7 +678,8 @@ class MainWindow(QMainWindow):
         subtitles.setChildrenCollapsible(False)
         splitter = self.main_splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(subtitles)
-        splitter.addWidget(self._build_comment_pane())
+        self.comment_pane = self._build_comment_pane()
+        splitter.addWidget(self.comment_pane)
         splitter.setChildrenCollapsible(False)
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 6)
@@ -666,11 +767,12 @@ class MainWindow(QMainWindow):
         clear_subs.clicked.connect(self._clear_subtitles)
         clear_btn = QPushButton("清空弹幕")
         clear_btn.clicked.connect(self._clear_comments)
+        provider_row = QHBoxLayout()
+        provider_row.addWidget(QLabel("弹幕翻译服务"))
+        provider_row.addWidget(self.quick_provider_box, 1)
+        layout.addLayout(provider_row)
         options.addWidget(self.only_questions)
-        options.addSpacing(12)
-        options.addWidget(QLabel("翻译服务"))
-        options.addWidget(self.quick_provider_box, 1)
-        options.addSpacing(12)
+        options.addStretch(1)
         options.addWidget(clear_subs)
         options.addWidget(clear_btn)
         layout.addLayout(options)
@@ -925,6 +1027,10 @@ class MainWindow(QMainWindow):
         """换了语音翻译服务：只显示这一家要填的东西，并说明各页哪些设置对它有效。"""
         provider = self.voice_provider_box.currentData() or "aliyun"
         self.cfg["voice_provider"] = provider
+        if self.live_provider_box.currentData() != provider:
+            self.live_provider_box.blockSignals(True)
+            self.live_provider_box.setCurrentIndex(max(0, self.live_provider_box.findData(provider)))
+            self.live_provider_box.blockSignals(False)
         self.azure_group.setVisible(provider == "azure")
         self.openai_group.setVisible(provider == "openai")
         self.voice_provider_hint.setText({
@@ -1163,6 +1269,11 @@ class MainWindow(QMainWindow):
             edit_box.textChanged.connect(self._changed)
         self.azure_llm_box.toggled.connect(self._changed)
         self.voice_provider_box.currentIndexChanged.connect(self._on_voice_provider)
+        self.live_provider_box.currentIndexChanged.connect(
+            lambda _i: self.voice_provider_box.setCurrentIndex(
+                max(0, self.voice_provider_box.findData(self.live_provider_box.currentData()))
+            )
+        )
         root.addWidget(frame)
 
         frame, layout = make_card("阿里云百炼账号　·　语音翻译选阿里云时用；弹幕翻译选“阿里云千问”时也用它")
@@ -1587,7 +1698,7 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.Yes:
                 return
         self._updating = True
-        self.tabs.setCurrentWidget(self._settings_page)
+        self.show_tab(self._settings_page)
         self.install_update_btn.setEnabled(False)
         self.check_update_btn.setEnabled(False)
         self.update_btn.setEnabled(False)
@@ -1882,11 +1993,11 @@ class MainWindow(QMainWindow):
         cfg = self.cfg
         missing = voice_providers.problem(cfg)
         if missing:
-            self.tabs.setCurrentWidget(self._settings_page)
+            self.show_tab(self._settings_page)
             QMessageBox.information(self, APP_TITLE, missing)
             return
         if voice_providers.provider_of(cfg) == "aliyun" and cfg["voice_mode"] == "voice_id" and not cfg["voice_id"]:
-            self.tabs.setCurrentWidget(self._voice_page)
+            self.show_tab(self._voice_page)
             QMessageBox.information(self, APP_TITLE, "你选择了「使用已创建好的音色」，但还没有填音色 ID。")
             return
         self._stop_mic_test_quietly()  # 麦克风要让给翻译用
@@ -1902,11 +2013,13 @@ class MainWindow(QMainWindow):
         self.start_btn.setText("停止翻译" if running else "开始翻译")
         self.start_btn.setProperty("running", running)
         self._repolish(self.start_btn)
-        for widget in (self.input_box, self.output_box, self.monitor_box, self.refresh_btn, self.mic_test_btn):
+        for widget in (self.input_box, self.output_box, self.monitor_box, self.refresh_btn, self.mic_test_btn,
+                       self.live_provider_box):
             widget.setEnabled(not running)
             widget.setToolTip("翻译进行中不能换设备，停止后再改。" if running else "")
         if not running:
             self.monitor_box.setToolTip("选你的耳机，可以自己听到英文。不要选音箱，否则英文会被麦克风再收进去。")
+            self.live_provider_box.setToolTip("语音翻译用哪家服务。账号在「设置 → 直播同传」里填。")
 
     @staticmethod
     def _repolish(widget: QWidget) -> None:

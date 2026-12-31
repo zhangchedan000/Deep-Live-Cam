@@ -183,27 +183,46 @@ def test_failed_apply_rolls_back(tmp_path, monkeypatch):
 # ── window tabs ───────────────────────────────────────────────────────────
 
 
-def test_translator_tab_switch(data_dir, monkeypatch):
+def _main_window(ui):
     from unittest.mock import patch
 
+    with patch.object(ui, "get_available_cameras", return_value=([0], ["Camera"])), \
+            patch.object(ui, "load_switch_states"):
+        return ui.MainWindow(lambda: None, lambda: None)
+
+
+def test_live_page_holds_face_swap_and_translator(data_dir, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
     import modules.ui as ui
 
     QApplication.instance() or QApplication([])
-    with patch.object(ui, "get_available_cameras", return_value=([0], ["Camera"])), \
-            patch.object(ui, "load_switch_states"):
-        window = ui.MainWindow(lambda: None, lambda: None)
+    window = _main_window(ui)
     try:
-        assert [window.tabs.tabText(i) for i in range(3)] == ["实时换脸", "直播同传", "设置"]
-        assert window._translator is None  # built only when opened
-        window.tabs.setCurrentIndex(1)
-        assert window._translator is not None and window._translator.embedded
+        assert [window.tabs.tabText(i) for i in range(3)] == ["直播", "离线换脸", "设置"]
+        assert window._translator is None  # built right after the window shows
+        window._ensure_translator()
+        tr = window._translator
+        assert tr is not None and tr.embedded
+        # Its live controls sit on the live page; its tabs keep only settings.
+        assert window.translator_area.isAncestorOf(tr.start_btn)
+        assert window.comments_host.isAncestorOf(tr.comment_btn)
+        assert tr.tabs.indexOf(tr.live_page) == -1 and tr.tabs.tabText(0) == "术语表"
+        assert window.tabs.widget(0).isAncestorOf(window.btn_live)
+        assert window.btn_live.text() == "开始换脸"
+        # A settings page the translator asks for opens under 设置.
+        tr.show_tab(tr._voice_page)
+        assert window.tabs.currentWidget() is window.settings_tabs
+        assert window.settings_tabs.currentWidget() is window._translator_host
+
         window.settings_page.cb_translator.setChecked(False)
-        assert not window.tabs.isTabVisible(1) and window._translator is None
+        assert window._translator is None and not window.settings_tabs.isTabVisible(2)
+        assert window.translator_area.layout().count() == 0
         from modules import app_settings
 
         assert app_settings.load()["translator_enabled"] is False
+        window.settings_page.cb_translator.setChecked(True)
+        assert window._translator is not None
         window.sp_vcam_delay.setValue(1500)
         assert ui.modules.globals.vcam_delay_ms == 1500
         assert app_settings.load()["vcam_delay_ms"] == 1500
@@ -213,35 +232,120 @@ def test_translator_tab_switch(data_dir, monkeypatch):
         window.deleteLater()
 
 
-def test_main_window_remembers_its_size(data_dir, monkeypatch):
-    from unittest.mock import patch
-
+def test_face_lost_mode_is_chosen_on_the_live_page(data_dir, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
     import modules.ui as ui
 
     QApplication.instance() or QApplication([])
-
-    def make():
-        with patch.object(ui, "get_available_cameras", return_value=([0], ["Camera"])), \
-                patch.object(ui, "load_switch_states"):
-            return ui.MainWindow(lambda: None, lambda: None)
-
-    window = make()
+    saved = []
+    monkeypatch.setattr(ui, "save_switch_states", lambda: saved.append(ui.modules.globals.face_lost_mode))
+    monkeypatch.setattr(ui.modules.globals, "face_lost_mode", "freeze")
+    window = _main_window(ui)
     try:
-        window.resize(700, 600)
-        # The translator tab enlarges the window; the user's size is kept.
-        window.tabs.setCurrentIndex(1)
+        assert window.cb_face_lost.currentData() == "freeze"
+        window.cb_face_lost.setCurrentIndex(window.cb_face_lost.findData("cover"))
+        assert ui.modules.globals.face_lost_mode == "cover" and saved[-1] == "cover"
+    finally:
+        window._shutdown_translator()
+        window.deleteLater()
+
+
+def test_status_lights_follow_the_preview(data_dir, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    import modules.ui as ui
+
+    QApplication.instance() or QApplication([])
+    window = _main_window(ui)
+
+    class FakePreview:
+        finished = False
+
+        def __init__(self, st):
+            self.st = st
+
+        def status(self):
+            return self.st
+
+    base = {"running": True, "reconnecting": False, "size": (1280, 720), "fps": 29.6,
+            "face_found": True, "face_hidden": False, "vcam": (True, True, None)}
+    try:
+        window._update_live_status()
+        assert "未开始" in window.pill_camera.text()
+        monkeypatch.setattr(ui, "_WEBCAM_PREVIEW", FakePreview(dict(base)))
+        window._update_live_status()
+        assert "1280x720 · 30 帧" in window.pill_camera.text()
+        assert "换脸中" in window.pill_face.text() and "输出中" in window.pill_vcam.text()
+        assert window.btn_live.text() == "停止换脸"
+        monkeypatch.setattr(ui, "_WEBCAM_PREVIEW", FakePreview(dict(base, reconnecting=True, face_found=False,
+                                                                     face_hidden=True, vcam=(True, False, "x"))))
+        window._update_live_status()
+        assert "重连" in window.pill_camera.text() and "遮挡" in window.pill_face.text()
+        assert "不可用" in window.pill_vcam.text()
+    finally:
+        monkeypatch.setattr(ui, "_WEBCAM_PREVIEW", None)
+        window._shutdown_translator()
+        window.deleteLater()
+
+
+def test_go_live_starts_everything_and_stop_all_stops_it(data_dir, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    import modules.ui as ui
+
+    QApplication.instance() or QApplication([])
+    window = _main_window(ui)
+    calls = []
+
+    class FakeTranslator:
+        def start_translation(self):
+            calls.append("voice on")
+
+        def start_comments(self):
+            calls.append("comments on")
+
+        def stop_translation(self):
+            calls.append("voice off")
+
+        def stop_comments(self):
+            calls.append("comments off")
+
+        def shutdown(self):
+            pass
+
+    try:
+        window._translator = None
+        monkeypatch.setattr(window, "_on_live", lambda: calls.append("face on"))
+        monkeypatch.setattr(window, "_stop_live", lambda: calls.append("face off"))
+        window._translator = FakeTranslator()
+        window._on_go_live()
+        window._on_stop_all()
+        assert calls == ["face on", "voice on", "comments on", "face off", "voice off", "comments off"]
+    finally:
+        window._translator = None
+        window.deleteLater()
+
+
+def test_main_window_remembers_its_size(data_dir, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    import modules.ui as ui
+
+    QApplication.instance() or QApplication([])
+    window = _main_window(ui)
+    try:
+        window.resize(900, 690)
         window.close()
     finally:
         window._shutdown_translator()
         window.deleteLater()
     from modules import app_settings
 
-    assert app_settings.load()["main_geometry"]
-    again = make()
+    assert app_settings.load()["main_geometry_v2"]
+    again = _main_window(ui)
     try:
-        assert (again.width(), again.height()) == (700, 600)
+        assert (again.width(), again.height()) == (900, 690)
     finally:
         again._shutdown_translator()
         again.deleteLater()
