@@ -5,5 +5,8 @@ APP_TITLE = "直播同传"
 
 try:  # 打包时由构建流程写入
     from ._build import VERSION
-except Exception:  # 本地运行
-    VERSION = "dev"
+except Exception:
+    try:  # 合并进 Deep-Live-Cam 后，用整个软件的版本号
+        from modules._build import VERSION
+    except Exception:  # 本地运行
+        VERSION = "dev"
