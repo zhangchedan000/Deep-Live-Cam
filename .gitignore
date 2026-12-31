@@ -35,3 +35,7 @@ install.bat
 app_settings.json
 modules/_build.py
 portable/ChineseSimplified.isl
+
+# settings backups / half-written saves
+*.json.bak
+*.json.tmp
