@@ -361,3 +361,19 @@ def test_own_virtual_camera_is_not_offered_as_input(monkeypatch):
     assert ui.get_available_cameras() == (["iriun"], ["Iriun Webcam"])
     monkeypatch.setattr(ui, "get_windows_cameras", lambda: (["obs"], ["OBS Virtual Camera"]))
     assert ui.get_available_cameras() == ([], ["No cameras found"])
+
+
+def test_source_face_preview_is_big_on_the_live_page(data_dir):
+    from PySide6.QtWidgets import QApplication
+
+    import modules.ui as ui
+
+    app = QApplication.instance() or QApplication([])
+    window = _main_window(ui)
+    try:
+        window.resize(1360, 900)
+        window.show()
+        app.processEvents()
+        assert window.source_label.height() >= ui.SOURCE_PREVIEW_HEIGHT
+    finally:
+        window.deleteLater()

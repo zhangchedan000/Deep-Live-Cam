@@ -115,6 +115,7 @@ POPUP_LIVE_SCROLL_HEIGHT = 700
 
 MAPPER_PREVIEW_SIZE = 100
 THUMBNAIL_SIZE = (640, 640)
+SOURCE_PREVIEW_HEIGHT = 300  # the source face on the live page
 
 
 # ─── Simple view ─────────────────────────────────────────────────────────
@@ -1115,6 +1116,8 @@ class MainWindow(QMainWindow):
             self._on_select_source, self._load_source,
         )
         self.btn_select_source.setToolTip(_("Choose the source face image to swap onto the target"))
+        # On the live page this is the one check of who you will look like: keep it big.
+        self.source_label.setMinimumSize(140, SOURCE_PREVIEW_HEIGHT)
         self.btn_random_face = QPushButton("✨")
         self.btn_random_face.setObjectName("icon")
         self.btn_random_face.setFixedSize(40, 30)
