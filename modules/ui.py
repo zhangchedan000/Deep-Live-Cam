@@ -979,6 +979,7 @@ class MainWindow(QMainWindow):
             outputs=outputs,
             voice_problem=translator.voice_problem() if translator is not None else "",
             comment_problem=translator.comment_problem() if translator is not None else "",
+            backup_problem=translator.backup_problem() if translator is not None else "",
         )
         cable_in = next((o for o in outputs if o.startswith(live_connect.CABLE_IN)), "")
         fixes = {

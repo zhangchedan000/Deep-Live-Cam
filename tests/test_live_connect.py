@@ -128,3 +128,9 @@ def test_go_live_stops_when_the_user_backs_out(data_dir, monkeypatch):
         assert started == ["face"]
     finally:
         window.deleteLater()
+
+
+def test_backup_chosen_but_without_a_key_is_still_flagged(face):
+    checks = checks_for(face, backup_problem="请先填写 OpenAI 的 API Key。")
+    [warn] = [c for c in checks if c.level != "ok"]
+    assert warn.level == "warning" and "OpenAI" in warn.text

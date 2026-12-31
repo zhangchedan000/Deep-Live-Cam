@@ -175,6 +175,7 @@ def run_checks(
     outputs: list[str],
     voice_problem: str = "",
     comment_problem: str = "",
+    backup_problem: str = "",
 ) -> list[Check]:
     """Everything to look at before going live; no side effects."""
     checks: list[Check] = []
@@ -218,6 +219,8 @@ def run_checks(
         checks.append(Check("warning", f"弹幕：{comment_problem}"))
     if not cfg.get("voice_backup_provider"):
         checks.append(Check("warning", "没设置备用翻译服务：主服务断了就没有英文了（「设置 → 直播同传 → 设置」里选备用服务）"))
+    elif backup_problem:
+        checks.append(Check("warning", f"备用翻译服务还用不了，主服务断了不会自动切换：{backup_problem}"))
     return checks
 
 

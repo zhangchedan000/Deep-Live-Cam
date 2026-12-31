@@ -370,6 +370,11 @@ class MainWindow(QMainWindow):
     def voice_problem(self) -> str:
         return voice_providers.problem(self._collect())
 
+    def backup_problem(self) -> str:
+        cfg = self._collect()
+        backup = cfg.get("voice_backup_provider") or ""
+        return voice_providers.problem(dict(cfg, voice_provider=backup)) if backup else ""
+
     def comment_problem(self) -> str:
         cfg = self._collect()
         source = engine_mod.comment_source_of(cfg)
