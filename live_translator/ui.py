@@ -52,6 +52,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import APP_TITLE, VERSION, audio, comments, config, hotkeys, protocol, theme, updater, voice_enroll, voice_providers
+from . import engine as engine_mod
+from . import screen_ocr
 from .engine import CommentEngine, Engine, MicTester, PhraseMaker, Preview, Recorder
 
 MODELS = [
@@ -350,8 +352,12 @@ class MainWindow(QMainWindow):
             self._toggle_run()
 
     def start_comments(self) -> None:
-        """Connect comments if a TikTok username is filled in."""
-        if not self.comment_engine.is_running() and self.cfg.get("tiktok_username") and self.comment_btn.isEnabled():
+        """Connect comments if a username or a screen region is set up."""
+        if (
+            not self.comment_engine.is_running()
+            and not engine_mod.comment_source_problem(self.cfg)
+            and self.comment_btn.isEnabled()
+        ):
             self._toggle_comments()
 
     def stop_comments(self) -> None:
@@ -717,6 +723,33 @@ class MainWindow(QMainWindow):
         row.addWidget(self.username_edit, 1)
         row.addWidget(self.comment_btn)
         layout.addLayout(row)
+
+        # 弹幕来源：TikTok 直连 / 屏幕识别 / 自动
+        source_row = QHBoxLayout()
+        self.comment_source_box = QComboBox()
+        for key, label in engine_mod.COMMENT_SOURCES:
+            self.comment_source_box.addItem(label, key)
+        self.comment_source_box.setCurrentIndex(
+            max(0, self.comment_source_box.findData(engine_mod.comment_source_of(self.cfg)))
+        )
+        self.comment_source_box.setToolTip(
+            "TikTok 直连：按用户名直接读直播间评论（非官方接口，TikTok 改版时可能连不上）。\n"
+            "屏幕识别：每秒截一次你框选的评论区，用 Windows 自带的文字识别读出来，截图不上传。\n"
+            "自动：先直连，30 秒连不上就改用屏幕识别。"
+        )
+        self.comment_source_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.comment_source_box.setMinimumContentsLength(8)
+        self.comment_source_box.currentIndexChanged.connect(self._changed)
+        self.region_btn = QPushButton("框选弹幕区域")
+        self.region_btn.setToolTip("在屏幕上拖出直播软件（如 TikTok LIVE Studio）的评论列表，屏幕识别就读这一块。")
+        self.region_btn.clicked.connect(self._pick_region)
+        source_row.addWidget(QLabel("来源"))
+        source_row.addWidget(self.comment_source_box, 1)
+        source_row.addWidget(self.region_btn)
+        layout.addLayout(source_row)
+        self.region_label = muted("")
+        layout.addWidget(self.region_label)
+        self._update_region_label()
 
         self.comment_status = muted("未连接。可以在开播前先点连接，开播后会自动连上。")
         layout.addWidget(self.comment_status)
@@ -1827,6 +1860,7 @@ class MainWindow(QMainWindow):
         cfg["euler_api_key"] = self.euler_edit.text().strip()
         cfg["comment_provider"] = self.provider_box.currentData()
         cfg["comment_fallback"] = self.fallback_box.currentData()
+        cfg["comment_source"] = self.comment_source_box.currentData() or "auto"
         cfg["name_mode"] = self.name_mode_box.currentData()
         cfg["llm_preset"] = self.preset_box.currentData()
         cfg["llm_base_url"] = self.llm_url_edit.text().strip()
@@ -2298,11 +2332,49 @@ class MainWindow(QMainWindow):
             self.comment_engine.stop()
             return
         self._autosave()
-        if not self.cfg["tiktok_username"]:
-            self.username_edit.setFocus()
-            QMessageBox.information(self, APP_TITLE, "请先填写你的 TikTok 用户名（不带 @）。")
+        missing = engine_mod.comment_source_problem(self.cfg)
+        if missing:
+            if "用户名" in missing:
+                self.username_edit.setFocus()
+            QMessageBox.information(self, APP_TITLE, missing)
             return
         self._start_comments()
+
+    def _update_region_label(self) -> None:
+        region = self.cfg.get("ocr_region")
+        if screen_ocr.valid_region(region):
+            x, y, w, h = (int(v) for v in region)
+            self.region_label.setText(f"屏幕识别区域：{w}×{h}，位置 ({x}, {y})。直播软件的窗口别挪动，挪了就重新框选。")
+        else:
+            self.region_label.setText("还没有框选弹幕区域（只用屏幕识别或自动模式时需要）。")
+
+    def _pick_region(self) -> None:
+        from .region_picker import RegionPicker
+
+        window = self.window()
+        window.showMinimized()  # 让开，露出直播软件
+
+        def picked(region: list) -> None:
+            self.cfg["ocr_region"] = [int(v) for v in region]
+            self._update_region_label()
+            self._changed()
+            window.showNormal()
+            window.activateWindow()
+            if self.comment_engine.is_running() and engine_mod.comment_source_of(self.cfg) != "tiktok":
+                self.region_label.setText(self.region_label.text() + " 断开弹幕再连接一次才会用新区域。")
+
+        def cancelled() -> None:
+            window.showNormal()
+            window.activateWindow()
+
+        def show_picker() -> None:
+            self._region_picker = RegionPicker(self.cfg.get("ocr_region"))
+            self._region_picker.picked.connect(picked)
+            self._region_picker.cancelled.connect(cancelled)
+            self._region_picker.show()
+            self._region_picker.activateWindow()
+
+        QTimer.singleShot(350, show_picker)
 
     def _start_comments(self) -> None:
         self._applied_euler = self.cfg["euler_api_key"]

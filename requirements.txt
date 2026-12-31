@@ -24,3 +24,11 @@ sounddevice>=0.4.6
 httpx>=0.28.1
 TikTokLive==7.0.1
 azure-cognitiveservices-speech>=1.40
+# Screen-capture comments: Windows' built-in OCR
+winrt-runtime>=3; sys_platform == 'win32'
+winrt-Windows.Foundation>=3; sys_platform == 'win32'
+winrt-Windows.Foundation.Collections>=3; sys_platform == 'win32'
+winrt-Windows.Globalization>=3; sys_platform == 'win32'
+winrt-Windows.Graphics.Imaging>=3; sys_platform == 'win32'
+winrt-Windows.Media.Ocr>=3; sys_platform == 'win32'
+winrt-Windows.Storage.Streams>=3; sys_platform == 'win32'

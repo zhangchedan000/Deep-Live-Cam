@@ -11,7 +11,7 @@ import time
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from . import audio, comments, config, protocol, voice_providers
+from . import audio, comments, config, protocol, screen_ocr, voice_providers
 from .client import TranslatorClient
 
 # The primary voice provider has been down this long: switch to the backup.
@@ -662,6 +662,45 @@ class Preview:
             player.close()
 
 
+COMMENT_SOURCES = (
+    ("auto", "自动：直连不上就用屏幕识别"),
+    ("tiktok", "TikTok 直连"),
+    ("screen", "屏幕识别（读直播软件的评论区）"),
+)
+
+
+def comment_source_of(cfg: dict) -> str:
+    value = cfg.get("comment_source") or "auto"
+    return value if value in dict(COMMENT_SOURCES) else "auto"
+
+
+def comment_source_problem(cfg: dict) -> str:
+    """开始连接弹幕前检查缺什么。没问题返回空字符串。"""
+    source = comment_source_of(cfg)
+    has_name = bool((cfg.get("tiktok_username") or "").strip().lstrip("@"))
+    has_region = screen_ocr.valid_region(cfg.get("ocr_region"))
+    if source == "screen":
+        return "" if has_region else "请先点「框选弹幕区域」，在屏幕上拖出直播软件的评论列表。"
+    if source == "tiktok" and not has_name:
+        return "请先填写你的 TikTok 用户名（不带 @）。"
+    if source == "auto" and not has_name and not has_region:
+        return "请先填写你的 TikTok 用户名（不带 @），或者点「框选弹幕区域」用屏幕识别。"
+    return ""
+
+
+def make_comment_source(cfg: dict):
+    source = comment_source_of(cfg)
+    screen = screen_ocr.ScreenSource(cfg.get("ocr_region"), cfg.get("ocr_interval", 1.0))
+    if source == "screen":
+        return screen
+    tiktok = comments.TikTokSource(cfg.get("tiktok_username", ""), cfg.get("euler_api_key", ""))
+    if source == "tiktok":
+        return tiktok
+    if not (cfg.get("tiktok_username") or "").strip().lstrip("@"):
+        return screen  # 没填用户名：只能看屏幕
+    return screen_ocr.AutoSource(tiktok, screen)
+
+
 class CommentEngine(QObject):
     """弹幕翻译的后台线程。和语音翻译互相独立，一个出问题不影响另一个。"""
 
@@ -681,7 +720,7 @@ class CommentEngine(QObject):
         if self.is_running():
             return
         cfg = dict(cfg)
-        source = source or comments.TikTokSource(cfg.get("tiktok_username", ""), cfg.get("euler_api_key", ""))
+        source = source or make_comment_source(cfg)
         self._pipeline = comments.CommentPipeline(cfg, source, self.item.emit, self.status.emit)
         self._thread = threading.Thread(target=self._run, args=(self._pipeline,), daemon=True)
         self._thread.start()

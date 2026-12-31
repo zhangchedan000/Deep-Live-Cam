@@ -51,6 +51,10 @@ DEFAULTS: dict = {
     # 弹幕翻译用哪家服务：aliyun / custom / tencent / baidu / google_free
     "comment_provider": "aliyun",
     "comment_fallback": "",  # 备用服务，空 = 不用
+    # 弹幕从哪来：tiktok = TikTok 直连 / screen = 屏幕识别 / auto = 直连不上就自动改用屏幕识别
+    "comment_source": "auto",
+    "ocr_region": [],  # 屏幕识别的区域 [x, y, 宽, 高]（整个虚拟桌面的坐标）
+    "ocr_interval": 1.0,  # 屏幕识别间隔（秒）
     "name_mode": "smart",  # 名字怎么处理：smart 像真人名的才翻 / all 都尝试翻 / off 不翻，保留原名
     "llm_preset": "siliconflow",
     "llm_base_url": "https://api.siliconflow.cn/v1",

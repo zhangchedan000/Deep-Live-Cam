@@ -25,6 +25,31 @@ if sys.platform == "win32":
         os.environ["PATH"] = torch_lib + os.pathsep + os.environ["PATH"]
 
 
+def check_ocr() -> None:
+    """Windows OCR reads a rendered comment (screen-capture comments)."""
+    import asyncio
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from live_translator import screen_ocr
+
+    image = Image.new("RGB", (520, 60), (22, 24, 30))
+    try:
+        font = ImageFont.truetype("arial.ttf", 22)
+    except OSError:
+        font = ImageFont.load_default()
+    ImageDraw.Draw(image).text((10, 15), "mike77: how much is shipping", fill=(235, 235, 235), font=font)
+    try:
+        ocr = screen_ocr.WindowsOcr()
+    except screen_ocr.OcrUnavailable as exc:
+        print("ocr unavailable on this machine:", exc)  # needs an English OCR pack, not a build fault
+        return
+    lines = asyncio.run(ocr.recognize(image))
+    print("ocr", lines)
+    if not any("shipping" in line.lower() for line in lines):
+        raise RuntimeError(f"Windows OCR misread the test comment: {lines}")
+
+
 def main() -> int:
     from unittest.mock import patch
 
@@ -46,16 +71,19 @@ def main() -> int:
     print("azure speech", speech.__version__)
     TikTokLiveClient(unique_id="selftest")
     print("tiktoklive ok")
+    check_ocr()
 
     with patch.object(ui, "get_available_cameras", return_value=([0], ["Camera"])):
         ui.init(lambda: None, lambda: None, "zh")
         window = ui._MAIN
         window.show()
         ui._APP.processEvents()
-        window.tabs.setCurrentIndex(1)
+        window._ensure_translator()
         ui._APP.processEvents()
         if window._translator is None:
-            raise RuntimeError(f"translator tab failed: {window._translator_error}")
+            raise RuntimeError(f"translator failed: {window._translator_error}")
+        if not window.translator_area.isAncestorOf(window._translator.start_btn):
+            raise RuntimeError("translator controls are not on the live page")
         window.tabs.setCurrentIndex(2)
         ui._APP.processEvents()
         window._shutdown_translator()
