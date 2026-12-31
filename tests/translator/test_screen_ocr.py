@@ -178,3 +178,29 @@ def test_region_picker_returns_the_dragged_rectangle():
     second.show()
     QTest.keyClick(second, Qt.Key.Key_Escape)
     assert cancelled == [True]
+
+
+class TestOcrCleanup:
+    """What the Chinese OCR engine produced on the streaming PC from English comments."""
+
+    def test_question_mark_read_as_q(self):
+        assert screen_ocr.parse_line("mike77: how much is shipping to TexasQ") == (
+            "comment", "mike77", "how much is shipping to Texas?")
+
+    def test_colon_read_as_full_stop(self):
+        assert screen_ocr.parse_line("Jenny_B. does it come in size MQ") == (
+            "comment", "Jenny_B", "does it come in size M?")
+
+    def test_plain_sentence_with_full_stop_is_not_a_name(self):
+        assert screen_ocr.parse_line("Hi. how are you") == ("comment", "", "Hi. how are you")
+
+    def test_underscore_read_as_space_and_vertical_bar_as_i(self):
+        assert screen_ocr.parse_line("carlos t: this looks great ， 丨 just ordered two") == (
+            "comment", "carlos t", "this looks great, I just ordered two")
+
+    def test_chinese_line_untouched(self):
+        assert screen_ocr.clean_line("大家好丨谢谢") == "大家好丨谢谢"
+
+    def test_english_ocr_not_offered_off_windows(self):
+        assert not screen_ocr.english_ocr_installed()
+        assert not screen_ocr.install_english_ocr()

@@ -27,7 +27,22 @@ UI_NOISE = {
 }
 JOINED = re.compile(r"^(?P<name>.{1,40}?)\s+(joined|joined the live|is watching|followed the host|followed|shared the live)\.?$",
                     re.IGNORECASE)
-NAME_SPLIT = re.compile(r"^(?P<name>[^\s:：]{1,30})\s*[:：]\s*(?P<text>.+)$")
+# "name: text"; OCR can turn an underscore in the name into a space ("carlos t: ...")
+NAME_SPLIT = re.compile(r"^(?P<name>[^\s:：]{1,24}(?: [^\s:：]{1,12})?)\s*[:：]\s*(?P<text>.+)$")
+# OCR often turns the colon after a user name into a full stop: "Jenny_B. hi".
+# Only trusted when the name looks like a handle (has _ or a digit).
+NAME_DOT = re.compile(r"^(?P<name>[A-Za-z][\w.]{0,28}[_\d][\w]*)\.\s+(?P<text>.+)$")
+FULLWIDTH = str.maketrans({"，": ",", "：": ":", "？": "?", "！": "!", "。": ".", "；": ";", "“": '"', "”": '"', "’": "'"})
+OCR_CAPABILITY = "Language.OCR~~~en-US~0.0.1.0"
+
+
+def clean_line(line: str) -> str:
+    """Fix what the Chinese OCR engine typically gets wrong on English text."""
+    line = " ".join(line.translate(FULLWIDTH).split())
+    if not re.search(r"[\u4e00-\u9fff]{2}", line):  # an English line: 丨/| standing alone is the word I
+        line = re.sub(r"(?<![^\s,])[丨|](?![^\s,])", "I", line)
+        line = re.sub(r"(?<=[A-Za-z0-9 ])Q$", "?", line)  # "TexasQ" -> "Texas?"
+    return line.replace(" ,", ",").replace(" ?", "?")
 
 
 def normalize(line: str) -> str:
@@ -39,7 +54,7 @@ def normalize(line: str) -> str:
 
 def parse_line(line: str) -> tuple[str, str, str] | None:
     """把识别出的一行变成 (类型, 名字, 内容)。不是评论的返回 None。"""
-    line = " ".join(line.split())
+    line = clean_line(line)
     if len(line) < 2 or not re.search(r"[A-Za-z\u00c0-\u024f\u4e00-\u9fff]", line):
         return None
     if line.lower().strip(" .…:") in UI_NOISE:
@@ -48,7 +63,7 @@ def parse_line(line: str) -> tuple[str, str, str] | None:
     if joined:
         verb = joined.group(2).lower()
         return ("follow", joined.group("name"), "") if verb.startswith("followed") else None
-    split = NAME_SPLIT.match(line)
+    split = NAME_SPLIT.match(line) or NAME_DOT.match(line)
     if split:
         return "comment", split.group("name"), split.group("text").strip()
     return "comment", "", line
@@ -104,6 +119,36 @@ class LineTracker:
 
 class OcrUnavailable(Exception):
     pass
+
+
+def english_ocr_installed() -> bool:
+    """True when Windows has the English OCR component (much better on English comments)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        from winrt.windows.globalization import Language
+        from winrt.windows.media.ocr import OcrEngine
+
+        return bool(OcrEngine.is_language_supported(Language("en-US")))
+    except Exception:
+        return False
+
+
+def install_english_ocr() -> bool:
+    """Start installing the English OCR component; Windows asks the user to confirm (UAC).
+
+    Returns False when the request could not be started (or was declined).
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    command = (
+        "-NoProfile -WindowStyle Hidden -Command "
+        f"\"Add-WindowsCapability -Online -Name '{OCR_CAPABILITY}'\""
+    )
+    result = ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", command, None, 0)
+    return int(result) > 32
 
 
 class WindowsOcr:

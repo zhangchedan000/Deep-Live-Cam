@@ -16,6 +16,7 @@ import html
 import math
 import os
 import threading
+import sys
 import time
 
 from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer, QUrl, Signal
@@ -750,6 +751,23 @@ class MainWindow(QMainWindow):
         self.region_label = muted("")
         layout.addWidget(self.region_label)
         self._update_region_label()
+        # Without Windows' English OCR the Chinese engine reads English comments
+        # poorly ("?" -> "Q", "l" -> "I"): offer to install it, one UAC click.
+        ocr_row = QHBoxLayout()
+        self.ocr_hint = muted("屏幕识别：Windows 没有英文文字识别组件，现在用中文识别读英文，容易认错字母和问号。")
+        self.ocr_hint.setWordWrap(True)
+        self.ocr_install_btn = QPushButton("安装英文识别（推荐）")
+        self.ocr_install_btn.setToolTip("安装 Windows 自带的英文文字识别组件（几 MB）。Windows 会弹出确认，点「是」。")
+        self.ocr_install_btn.clicked.connect(self._install_english_ocr)
+        ocr_row.addWidget(self.ocr_hint, 1)
+        ocr_row.addWidget(self.ocr_install_btn)
+        self.ocr_box = QWidget()
+        self.ocr_box.setLayout(ocr_row)
+        ocr_row.setContentsMargins(0, 0, 0, 0)
+        self.ocr_box.setVisible(sys.platform == "win32" and not screen_ocr.english_ocr_installed())
+        layout.addWidget(self.ocr_box)
+        self._ocr_poll = QTimer(self)
+        self._ocr_poll.timeout.connect(self._check_english_ocr)
 
         self.comment_status = muted("未连接。可以在开播前先点连接，开播后会自动连上。")
         layout.addWidget(self.comment_status)
@@ -2347,6 +2365,25 @@ class MainWindow(QMainWindow):
             self.region_label.setText(f"屏幕识别区域：{w}×{h}，位置 ({x}, {y})。直播软件的窗口别挪动，挪了就重新框选。")
         else:
             self.region_label.setText("还没有框选弹幕区域（只用屏幕识别或自动模式时需要）。")
+
+    def _install_english_ocr(self) -> None:
+        if not screen_ocr.install_english_ocr():
+            self.ocr_hint.setText("没有开始安装（可能在 Windows 弹窗里点了「否」）。可以再点一次。")
+            return
+        self.ocr_install_btn.setEnabled(False)
+        self.ocr_hint.setText("正在安装英文识别组件，一般 1～3 分钟，装好会自动提示…")
+        self._ocr_poll_until = time.monotonic() + 600
+        self._ocr_poll.start(5000)
+
+    def _check_english_ocr(self) -> None:
+        if screen_ocr.english_ocr_installed():
+            self._ocr_poll.stop()
+            self.ocr_install_btn.hide()
+            self.ocr_hint.setText("英文识别已装好。正在用屏幕识别的话，断开弹幕再连接一次就会用上。")
+        elif time.monotonic() > self._ocr_poll_until:
+            self._ocr_poll.stop()
+            self.ocr_install_btn.setEnabled(True)
+            self.ocr_hint.setText("英文识别组件还没装好（可能网络慢或安装失败）。可以再点一次，或在 Windows 设置里添加 English (United States)。")
 
     def _pick_region(self) -> None:
         from .region_picker import RegionPicker
