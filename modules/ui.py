@@ -116,6 +116,10 @@ POPUP_LIVE_SCROLL_HEIGHT = 700
 MAPPER_PREVIEW_SIZE = 100
 THUMBNAIL_SIZE = (640, 640)
 SOURCE_PREVIEW_HEIGHT = 260  # the source face on the live page
+# Share of the live column the picture gets: small before face swap starts
+# (the subtitles get the room), big once it runs.
+PREVIEW_SHARE_IDLE = 0.3
+PREVIEW_SHARE_LIVE = 0.62
 
 
 # ─── Simple view ─────────────────────────────────────────────────────────
@@ -963,6 +967,8 @@ class MainWindow(QMainWindow):
         running = preview is not None and not preview.finished
         if hasattr(self, "side_split"):
             self._arrange_side(running)
+        if hasattr(self, "live_splitter"):
+            self._arrange_main(running)
         if hasattr(self, "btn_live"):
             self.btn_live.setText("停止换脸" if running else "开始换脸")
             self.btn_live.setProperty("running", running)
@@ -1055,6 +1061,18 @@ class MainWindow(QMainWindow):
         total = max(self.side_split.height(), 760)
         settings = int(total * (0.25 if live else 0.6))
         self.side_split.setSizes([settings, total - settings])
+
+    def _arrange_main(self, live: bool) -> None:
+        """No picture yet: the preview shrinks and the subtitles get the room.
+        Face swap running: the picture is big again. Only on a change."""
+        if live == getattr(self, "_main_live", None):
+            return
+        self._main_live = live
+        if self.translator_area.isHidden():  # no translator: the picture keeps the column
+            return
+        total = max(self.live_splitter.height(), 700)
+        preview = int(total * (PREVIEW_SHARE_LIVE if live else PREVIEW_SHARE_IDLE))
+        self.live_splitter.setSizes([preview, total - preview])
 
     def _on_go_live(self) -> None:
         from modules import live_connect

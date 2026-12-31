@@ -501,3 +501,37 @@ def test_device_list_rescans_when_opened(window, monkeypatch):
     w.input_box.showPopup()
     w.input_box.hidePopup()
     assert calls == [True]
+
+
+# ---------------------------------------------------------------- 嵌入直播页：状态压成一行
+def test_embedded_status_is_one_short_line(window):
+    w = window
+    w.detach_live_parts()
+    w._on_latency(1.24, 1.4)
+    w._on_usage(11.0, 5.0)
+    assert w.latency_label.isHidden() and w.usage_label.isHidden()
+    assert "延时约 1.2 秒" in w.info_label.text() and "已翻译 00:00:11" in w.info_label.text()
+    assert "从开口到出英文" in w.info_label.toolTip()  # the full text is still there on hover
+    w.voice_label.setText("音色：服务器已确认采用 abc")
+    assert w.voice_label.isHidden()  # routine: hover only
+    w.voice_label.setText("正在使用备用服务：OpenAI")
+    assert not w.voice_label.isHidden()  # a warning stays on screen
+
+
+def test_newest_subtitle_line_is_bold(window):
+    w = window
+    w._on_text("tgt", "Hello.", True)
+    w._on_text("tgt", "I can <hear> you.", True)
+    doc = w.tgt_view.document()
+    first, last = doc.firstBlock(), doc.lastBlock()
+    assert last.text() == "I can <hear> you."
+    assert last.begin().fragment().charFormat().fontWeight() > first.begin().fragment().charFormat().fontWeight()
+
+
+def test_device_rows_open_when_a_device_is_unplugged(window):
+    w = window
+    w.cfg["input_device"] = "USB Mic"
+    w.input_box.addItem("USB Mic（现在没接上）", "USB Mic")
+    w.input_box.setCurrentIndex(w.input_box.count() - 1)
+    w.detach_live_parts()
+    assert w.audio_toggle.isChecked()

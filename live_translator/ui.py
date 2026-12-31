@@ -20,7 +20,7 @@ import sys
 import time
 
 from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QTextCursor
+from PySide6.QtGui import QDesktopServices, QFont, QKeySequence, QShortcut, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QTextBrowser,
     QTextEdit,
     QVBoxLayout,
+    QSizePolicy,
     QWidget,
 )
 
@@ -63,6 +64,7 @@ MODELS = [
 ]
 REGIONS = [("新加坡（国际）", "singapore"), ("北京（中国内地）", "beijing")]
 SYSTEM_DEFAULT = "系统默认设备"
+UNPLUGGED = "（现在没接上）"
 NO_MONITOR = "不监听"
 
 # 这些设置变了，正在进行的语音翻译必须重连才能用上
@@ -96,6 +98,21 @@ class DeviceCombo(QComboBox):
         if self.on_open is not None:
             self.on_open()
         super().showPopup()
+
+
+class NotifyLabel(QLabel):
+    """A label that says when its text changes (the compact status line follows it)."""
+
+    changed = Signal()
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.setProperty("muted", True)
+        self.setWordWrap(True)
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt name)
+        super().setText(text)
+        self.changed.emit()
 
 
 class WheelGuard(QObject):
@@ -340,9 +357,11 @@ class MainWindow(QMainWindow):
             self.tabs.removeTab(index)
         self.title_label.hide()
         self.header_version_label.hide()
-        # Devices and pickup fold away; the page shows the essentials.
+        # Devices and pickup fold away; the page shows the essentials. They
+        # open by themselves when a device needs picking.
         self.audio_toggle.show()
-        self.audio_toggle.setChecked(False)
+        self.audio_toggle.setChecked(self.audio_needs_attention())
+        self._set_compact_status(True)
         # Chinese and English side by side: the host's picture needs the height.
         self.subtitle_splitter.setOrientation(Qt.Horizontal)
         parts = {
@@ -355,6 +374,45 @@ class MainWindow(QMainWindow):
             "comments": self.comment_pane,
         }
         return parts
+
+    def audio_needs_attention(self) -> bool:
+        """A saved microphone or output that is not plugged in: the device rows should be open."""
+        return any(box.currentText().endswith(UNPLUGGED) for box in (self.input_box, self.output_box))
+
+    def _set_compact_status(self, on: bool) -> None:
+        """One status line instead of four: on the host's live page the
+        control card has to stay one row high, or its text gets cut off."""
+        self._compact_status = on
+        self.status_label.setWordWrap(not on)
+        if on:
+            self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.level_bar.setFixedHeight(12 if on else self.level_bar.sizeHint().height())
+        self._refresh_info()
+
+    def _refresh_info(self) -> None:
+        compact = self._compact_status
+        for label in (self.latency_label, self.usage_label):
+            label.setVisible(not compact and bool(label.text()))
+        voice = self.voice_label.text()
+        # The voice line stays up when it is a warning (backup in use, wrong voice).
+        voice_alert = "备用" in voice or "不一致" in voice
+        self.voice_label.setVisible(bool(voice) and (not compact or voice_alert))
+        if not compact:
+            self.info_label.hide()
+            return
+        parts = []
+        if self._latency is not None:
+            parts.append(f"延时约 {self._latency[0]:.1f} 秒")
+        sent, received = self._usage
+        if sent > 0 or received > 0:
+            parts.append(f"已翻译 {clock(sent)}")
+            if voice_providers.provider_of(self.cfg) == "aliyun":
+                parts.append(f"约 ¥{protocol.estimate_cost(self.cfg, sent, received):.2f}")
+        self.info_label.setText(" · ".join(parts))
+        self.info_label.setVisible(bool(parts))
+        details = [t for t in (self.latency_label.text(), self.usage_label.text(), voice) if t]
+        self.info_label.setToolTip("\n".join(details))
+        self.status_label.setToolTip(self.status_label.text())
 
     def is_translating(self) -> bool:
         return self.engine.is_running()
@@ -623,17 +681,27 @@ class MainWindow(QMainWindow):
         self.level_bar.setTextVisible(False)
         level_row.addWidget(level_caption)
         level_row.addWidget(self.level_bar, 1)
-        self.usage_label = muted("")
-        self.voice_label = muted("")
+        self.usage_label = NotifyLabel()
+        self.voice_label = NotifyLabel()
         status_box.addLayout(status_row)
         status_box.addLayout(level_row)
-        self.latency_label = muted("")
+        self.latency_label = NotifyLabel()
         self.latency_label.setToolTip(
             "从你开口，到英文声音出来隔了多久。按麦克风音量和英文到达的时间估算，环境吵或连着不停说时个别读数会不准。"
         )
         status_box.addWidget(self.latency_label)
         status_box.addWidget(self.usage_label)
         status_box.addWidget(self.voice_label)
+        # Embedded: the three lines above fold into this one short line (full text on hover).
+        self.info_label = QLabel("")
+        self.info_label.setProperty("muted", True)
+        self.info_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.info_label.hide()
+        status_box.addWidget(self.info_label)
+        self._compact_status = False
+        for label in (self.latency_label, self.usage_label, self.voice_label):
+            label.changed.connect(self._refresh_info)
+        self._latency = None
 
         self.live_provider_box = QComboBox()
         for key in voice_providers.NAMES:
@@ -2031,6 +2099,7 @@ class MainWindow(QMainWindow):
         self._changed()
 
     def _on_latency(self, last: float, average: float) -> None:
+        self._latency = (last, average)
         self.latency_label.setText(f"延时：最近一句约 {last:.1f} 秒 · 平均 {average:.1f} 秒（从开口到出英文）")
 
     def _on_gain(self, value: int) -> None:
@@ -2067,7 +2136,7 @@ class MainWindow(QMainWindow):
             index = box.findData(name or "")
             if index < 0 and name:
                 # 上次选的设备这会儿没接上（比如耳机还没插）：把它留在列表里，不能悄悄改回默认再存掉
-                box.addItem(f"{name}（现在没接上）", name)
+                box.addItem(f"{name}{UNPLUGGED}", name)
                 index = box.count() - 1
             box.setCurrentIndex(index if index >= 0 else 0)
             box.blockSignals(False)
@@ -2185,6 +2254,7 @@ class MainWindow(QMainWindow):
             return
         self._stop_mic_test_quietly()  # 麦克风要让给翻译用
         self._started_at = time.monotonic()
+        self._latency = None
         self.latency_label.setText("")
         self._applied_session = session_signature(cfg)
         self.engine.set_passthrough(self.passthrough_btn.isChecked())
@@ -2409,7 +2479,13 @@ class MainWindow(QMainWindow):
             partial.setText(text[-200:])
             return
         partial.setText("")
-        view.append(text)
+        # The newest line in bold, so the eye finds it at a glance.
+        everything = QTextCursor(view.document())
+        everything.select(QTextCursor.Document)
+        plain = QTextCharFormat()
+        plain.setFontWeight(QFont.Weight.Normal)
+        everything.mergeCharFormat(plain)
+        view.append(f"<b>{html.escape(text)}</b>")
         if view.document().blockCount() > 500:
             cursor = QTextCursor(view.document())
             cursor.movePosition(QTextCursor.Start)
