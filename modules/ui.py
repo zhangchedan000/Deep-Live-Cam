@@ -330,6 +330,7 @@ def save_switch_states():
         "map_faces": modules.globals.map_faces,
         "poisson_blend": modules.globals.poisson_blend,
         "swap_model": modules.globals.swap_model,
+        "face_lost_mode": modules.globals.face_lost_mode,
         "color_correction": modules.globals.color_correction,
         "nsfw_filter": modules.globals.nsfw_filter,
         "live_mirror": modules.globals.live_mirror,
@@ -368,6 +369,9 @@ def load_switch_states():
         swap_model = state.get("swap_model", swap_models.INSWAPPER)
         valid = {key for key, _label in swap_models.CHOICES}
         modules.globals.swap_model = swap_model if swap_model in valid else swap_models.INSWAPPER
+        from modules import face_guard
+        mode = state.get("face_lost_mode", face_guard.DEFAULT_MODE)
+        modules.globals.face_lost_mode = mode if mode in face_guard.MODES else face_guard.DEFAULT_MODE
         modules.globals.color_correction = state.get("color_correction", False)
         modules.globals.nsfw_filter = state.get("nsfw_filter", False)
         modules.globals.live_mirror = state.get("live_mirror", False)
@@ -1673,21 +1677,91 @@ class PreviewWindow(QWidget):
 # ─── webcam preview window ───────────────────────────────────────────────
 
 
-class _CaptureWorker(QThread):
-    """Reads frames from the camera into a bounded queue. Drops on overflow."""
+CAMERA_RETRY_S = 1.0
 
-    def __init__(self, cap, capture_queue: queue.Queue, stop_event: threading.Event):
+
+def reconnecting_frame(width: int, height: int) -> np.ndarray:
+    """Shown, and sent to viewers, while a dropped camera is reopened."""
+    frame = np.full((max(height, 1), max(width, 1), 3), 28, dtype=np.uint8)
+    text = "Be right back"
+    scale = max(width, 320) / 640
+    (tw, th), _base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
+    cv2.putText(frame, text, ((width - tw) // 2, (height + th) // 2),
+                cv2.FONT_HERSHEY_SIMPLEX, scale, (220, 220, 220), 2, cv2.LINE_AA)
+    return frame
+
+
+class _CaptureWorker(QThread):
+    """Reads frames from the camera into a bounded queue. Drops on overflow.
+
+    When the camera stops delivering (a phone camera's Wi-Fi drops, a USB
+    cable is pulled) it is reopened every CAMERA_RETRY_S through ``reopen``,
+    and a "be right back" frame goes out meanwhile instead of the stream
+    freezing or the preview closing.
+    """
+
+    def __init__(self, cap, capture_queue: queue.Queue, stop_event: threading.Event,
+                 reopen: Optional[Callable[[], object]] = None):
         super().__init__()
         self._cap = cap
         self._queue = capture_queue
         self._stop = stop_event
+        self._reopen = reopen
+        self.reconnects = 0
+
+    @property
+    def cap(self):
+        return self._cap
+
+    def _reconnect(self) -> bool:
+        width = int(getattr(self._cap, "actual_width", 0) or 1280)
+        height = int(getattr(self._cap, "actual_height", 0) or 720)
+        placeholder = reconnecting_frame(width, height)
+        update_status("Camera disconnected, reconnecting...")
+        try:
+            self._cap.release()
+        except Exception:
+            pass
+        while not self._stop.is_set():
+            self._put(placeholder)
+            if self._stop.wait(CAMERA_RETRY_S):
+                return False
+            try:
+                cap = self._reopen()
+            except Exception as exc:
+                print(f"[webcam] Reconnect failed: {exc}")
+                cap = None
+            if cap is not None:
+                self._cap = cap
+                self.reconnects += 1
+                update_status("Camera reconnected")
+                return True
+        return False
+
+    def _put(self, frame) -> None:
+        try:
+            self._queue.put_nowait(frame)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._queue.put_nowait(frame)
+            except queue.Full:
+                pass
 
     def run(self) -> None:
         while not self._stop.is_set():
-            ret, frame = self._cap.read()
+            try:
+                ret, frame = self._cap.read()
+            except Exception:
+                ret, frame = False, None
             if not ret:
-                self._stop.set()
-                break
+                if self._reopen is None or not self._reconnect():
+                    self._stop.set()
+                    break
+                continue
             try:
                 self._queue.put_nowait(frame)
             except queue.Full:
@@ -1728,6 +1802,10 @@ class _ProcessingWorker(QThread):
         det_interval = max(1, round(self._fps * 0.08))
         tracker = LiveFaceTracker()
         mirrored = modules.globals.live_mirror
+        from modules.face_guard import FaceLostGuard
+
+        guard = FaceLostGuard(modules.globals.face_lost_mode)
+        guarded_source = None
 
         while not self._stop.is_set():
             try:
@@ -1859,6 +1937,19 @@ class _ProcessingWorker(QThread):
                     )
                 ):
                     async_swapper.clear()
+
+                # Never show the real face while a swap is wanted but no face
+                # was found in this frame.
+                if source_image is not guarded_source:
+                    guarded_source = source_image
+                    guard.reset()
+                if source_image is not None and any(
+                    fp.NAME == "DLC.FACE-SWAPPER" for fp in frame_processors
+                ):
+                    swapped = cached_target_face is not None or bool(cached_many_faces)
+                    temp_frame = guard.filter(
+                        temp_frame, swapped, time.monotonic(), modules.globals.face_lost_mode
+                    )
             else:
                 modules.globals.target_path = None
                 # Single-face state goes stale while map-faces runs: resume
@@ -1939,8 +2030,12 @@ class WebcamPreviewWindow(QWidget):
         self._processed_queue: queue.Queue = queue.Queue(maxsize=2)
         self._stop_event = threading.Event()
 
+        def reopen():
+            cap = VideoCapturer(camera_index)
+            return cap if cap.start(req_w, req_h, 60) else None
+
         self._capture_worker = _CaptureWorker(
-            self._cap, self._capture_queue, self._stop_event
+            self._cap, self._capture_queue, self._stop_event, reopen
         )
         self._processing_worker = _ProcessingWorker(
             self._capture_queue, self._processed_queue, self._stop_event, camera_fps
@@ -2045,7 +2140,9 @@ class WebcamPreviewWindow(QWidget):
             vcam.close()
         # Only now: releasing the capture while the capture thread could still
         # be inside cap.read() is not safe.
-        cap = getattr(self, "_cap", None)
+        worker = getattr(self, "_capture_worker", None)
+        # After a reconnect the worker holds a newer capture than self._cap.
+        cap = worker.cap if worker is not None else getattr(self, "_cap", None)
         if cap is not None:
             try:
                 cap.release()

@@ -143,5 +143,7 @@
     "Swap model switched:": "已切换换脸模型：",
     "Face swapper model loaded successfully.": "换脸模型已加载。",
     "Swap model not downloaded yet; using InSwapper.": "换脸模型还没下载，先用 InSwapper 原版。",
-    "Could not load the swap model; using InSwapper.": "换脸模型加载失败，已改用 InSwapper 原版。"
+    "Could not load the swap model; using InSwapper.": "换脸模型加载失败，已改用 InSwapper 原版。",
+    "Camera disconnected, reconnecting...": "摄像头断开了，正在重新连接…",
+    "Camera reconnected": "摄像头已重新连接"
 }
