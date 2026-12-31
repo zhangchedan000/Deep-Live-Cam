@@ -14,6 +14,9 @@ from PySide6.QtCore import QObject, Signal
 from . import audio, comments, config, protocol, voice_providers
 from .client import TranslatorClient
 
+# The primary voice provider has been down this long: switch to the backup.
+FAILOVER_AFTER_S = 10.0
+
 
 class LatencyMeter:
     """估算"开口说话 → 听到英文"隔了多久。
@@ -66,6 +69,8 @@ class Engine(QObject):
     text = Signal(str, str, bool)
     level = Signal(float)
     notice = Signal(str)
+    # Switched to the backup voice provider: (backup key, explanation)
+    failed_over = Signal(str, str)
     # (已发送的语音秒数, 已收到的译音秒数)，大约每秒更新一次
     usage = Signal(float, float)
     # (软件要求的音色, 服务器确认采用的音色)
@@ -88,6 +93,10 @@ class Engine(QObject):
         self._received_samples = 0
         self._requested_voice = ""
         self._log = None
+        # Failover to the backup voice provider.
+        self._settings: dict = {}  # latest settings, for the backup's account
+        self._down_since: float | None = None  # primary not translating since
+        self._failed_over = False
 
     # ---- 界面调用 ----
     def is_running(self) -> bool:
@@ -97,6 +106,9 @@ class Engine(QObject):
         if self.is_running():
             return
         self._partials.clear()
+        self._settings = dict(cfg)
+        self._down_since = time.monotonic()
+        self._failed_over = False
         self._thread = threading.Thread(target=self._run, args=(dict(cfg),), daemon=True)
         self._thread.start()
 
@@ -117,8 +129,41 @@ class Engine(QObject):
         """麦克风放大倍数，拖动滑块时立即生效。"""
         self._mic_boost = min(8.0, max(0.1, float(boost)))
 
+    def update_settings(self, cfg: dict) -> None:
+        """Settings saved while running: the backup choice and accounts apply
+        to a failover without reconnecting the current provider."""
+        self._settings = dict(cfg)
+
+    def failover_target(self) -> str:
+        """The backup provider to switch to, or "" when there is none usable."""
+        if self._failed_over:
+            return ""
+        backup = self._settings.get("voice_backup_provider") or ""
+        if backup not in voice_providers.NAMES or backup == self._provider:
+            return ""
+        if voice_providers.problem(dict(self._settings, voice_provider=backup)):
+            return ""
+        return backup
+
+    def _fail_over(self, reason: str) -> bool:
+        """Switch to the backup provider. Called on the client's thread."""
+        backup = self.failover_target()
+        client = self._client
+        if not backup or client is None or self._switch_to is not None:
+            return False
+        self._failed_over = True
+        self._switch_to = dict(self._settings, voice_provider=backup)
+        text = (f"{voice_providers.NAMES[self._provider]} 连不上（{reason}），"
+                f"已自动切换到备用的 {voice_providers.NAMES[backup]}。")
+        self._write_log("自动切换", text)
+        self.status.emit("reconnecting", f"正在切换到备用服务 {voice_providers.NAMES[backup]}…")
+        self.failed_over.emit(backup, text)
+        client.stop()
+        return True
+
     def reconfigure(self, cfg: dict) -> bool:
         """翻译进行中修改了术语表 / 音色 / 账号设置：用新设置重连（约一两秒）。"""
+        self._settings = dict(cfg)
         self.set_gain(cfg.get("output_gain", 1.0) or 1.0)
         client = self._client
         if client is None:
@@ -185,6 +230,7 @@ class Engine(QObject):
 
             def connect_to(settings: dict) -> None:
                 self._provider = voice_providers.provider_of(settings)
+                self._down_since = time.monotonic()
                 fresh = voice_providers.make_client(settings, self._on_event_factory(), self._on_status)
                 live["to_model"] = audio.Resampler(mic["rate"], fresh.input_rate)
                 live["sent_before"] = live.get("sent_before", 0.0) + (
@@ -249,6 +295,19 @@ class Engine(QObject):
     def _on_status(self, state: str, message: str) -> None:
         if state == "stopped" and self._switch_to is not None:
             return  # 只是在换翻译服务，不是真的停了
+        if state == "live":
+            self._down_since = None
+        elif state in ("connecting", "reconnecting") and self._down_since is None:
+            self._down_since = time.monotonic()
+        if state == "fatal" and self._fail_over(message.splitlines()[0] if message else "出错"):
+            return
+        if (
+            state == "reconnecting"
+            and self._down_since is not None
+            and time.monotonic() - self._down_since >= FAILOVER_AFTER_S
+            and self._fail_over(message.split("，")[0] or "断开")
+        ):
+            return
         self.status.emit(state, message)
         if state in ("reconnecting", "fatal"):
             self._write_log("状态", message)

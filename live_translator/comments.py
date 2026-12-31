@@ -142,12 +142,15 @@ class TranslateError(Exception):
 # ---------------------------------------------------------------- 可选的翻译服务
 PROVIDERS = [
     ("aliyun", "阿里云千问（大模型）"),
+    ("openai", "OpenAI GPT（大模型）"),
     ("custom", "其他大模型（硅基流动 / 智谱 / Groq / Ollama 等）"),
     ("tencent", "腾讯云机器翻译"),
     ("baidu", "百度翻译"),
     ("google_free", "谷歌翻译（免费接口，非官方）"),
 ]
 PROVIDER_NAMES = dict(PROVIDERS)
+OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_TEXT_MODEL = "gpt-5.4-mini"
 
 # 其他大模型的预设：(显示名, 服务地址, 推荐模型)。都是 OpenAI 兼容接口。
 LLM_PRESETS = {
@@ -171,6 +174,8 @@ def provider_problem(cfg: dict, provider: str) -> str:
         if not has("workspace_id") and not has("text_endpoint_override"):
             return "还没有填写 Workspace ID"
         return ""
+    if provider == "openai":
+        return "" if has("openai_key") else "还没有填写 OpenAI 的 API Key"
     if provider == "custom":
         if not has("llm_base_url"):
             return "还没有填写大模型的服务地址"
@@ -308,6 +313,14 @@ class CommentTranslator(_Translator):
 
     def endpoint(self) -> tuple[str, str, str]:
         """返回 (地址, Key, 模型)。"""
+        if self.provider == "openai":
+            # Same key as the voice translation; the realtime URL setting is
+            # for voice, so text always goes to the official chat endpoint.
+            return (
+                OPENAI_CHAT_URL,
+                (self.cfg.get("openai_key") or "").strip(),
+                (self.cfg.get("openai_text_model") or OPENAI_TEXT_MODEL).strip(),
+            )
         if self.provider == "custom":
             base = (self.cfg.get("llm_base_url") or "").strip().rstrip("/")
             url = base if base.endswith("/chat/completions") else base + "/chat/completions"
@@ -667,7 +680,7 @@ _TRANSLATORS = {
 def make_translator(provider: str, cfg: dict, http: httpx.AsyncClient | None, cache: Cache) -> _Translator:
     if provider in _TRANSLATORS:
         return _TRANSLATORS[provider](cfg, http, cache)
-    return CommentTranslator(cfg, http, cache, provider="custom" if provider == "custom" else "aliyun")
+    return CommentTranslator(cfg, http, cache, provider=provider if provider in ("custom", "openai") else "aliyun")
 
 
 class ChainTranslator:

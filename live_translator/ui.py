@@ -184,6 +184,7 @@ class MainWindow(QMainWindow):
         self.engine.text.connect(self._on_text)
         self.engine.level.connect(self._on_level)
         self.engine.notice.connect(self._on_notice)
+        self.engine.failed_over.connect(self._on_failed_over)
         self.engine.usage.connect(self._on_usage)
         self.engine.latency.connect(self._on_latency)
         self.engine.voice_confirmed.connect(self._on_voice_confirmed)
@@ -1223,7 +1224,21 @@ class MainWindow(QMainWindow):
         for key, label in voice_providers.PROVIDERS:
             self.voice_provider_box.addItem(label, key)
         self.voice_provider_box.setCurrentIndex(max(0, self.voice_provider_box.findData(self.cfg["voice_provider"])))
-        layout.addLayout(field("当前使用", self.voice_provider_box))
+        self.voice_backup_box = QComboBox()
+        self.voice_backup_box.addItem("不使用备用", "")
+        for key, name in voice_providers.PROVIDERS:
+            self.voice_backup_box.addItem(name, key)
+        self.voice_backup_box.setCurrentIndex(max(0, self.voice_backup_box.findData(self.cfg["voice_backup_provider"])))
+        self.voice_backup_box.setToolTip(
+            "主服务出错（比如 Key 失效、欠费）或断开超过 10 秒时，自动换成备用的接着翻译，直到你点停止。\n"
+            "备用服务的账号也要在这一页填好。"
+        )
+        self.voice_backup_box.currentIndexChanged.connect(self._changed)
+        provider_pick = QHBoxLayout()
+        provider_pick.setSpacing(12)
+        provider_pick.addLayout(field("当前使用", self.voice_provider_box), 1)
+        provider_pick.addLayout(field("备用服务（主服务连不上时自动切换）", self.voice_backup_box), 1)
+        layout.addLayout(provider_pick)
         self.voice_provider_hint = muted("")
         layout.addWidget(self.voice_provider_hint)
 
@@ -1499,6 +1514,28 @@ class MainWindow(QMainWindow):
         self.text_model_edit = QLineEdit(self.cfg["text_model"])
         self.text_model_edit.setPlaceholderText("qwen3.5-flash")
         grid.addLayout(field("模型", self.text_model_edit), 0, 0)
+
+        grid = group(
+            "openai", "OpenAI GPT",
+            "和语音翻译共用同一个 OpenAI API Key（在哪边填都行）。翻译自然，名字能转成中文，能判断提问。",
+        )
+        self.comment_openai_key_edit = QLineEdit(self.cfg["openai_key"])
+        self.comment_openai_key_edit.setEchoMode(QLineEdit.Password)
+        self.comment_openai_key_edit.setPlaceholderText("sk-…")
+        self.openai_text_model_edit = QLineEdit(self.cfg["openai_text_model"])
+        self.openai_text_model_edit.setPlaceholderText(comments.OPENAI_TEXT_MODEL)
+        self.openai_text_model_edit.setToolTip("一般留空。OpenAI 出了更便宜的新模型时可以在这里改名字。")
+        grid.addLayout(field("API Key", self.comment_openai_key_edit), 0, 0)
+        grid.addLayout(field("模型（一般留空）", self.openai_text_model_edit), 0, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        def mirror(src: QLineEdit, dst: QLineEdit) -> None:
+            src.textChanged.connect(lambda text: dst.text() != text and dst.setText(text))
+
+        mirror(self.comment_openai_key_edit, self.openai_key_edit)
+        mirror(self.openai_key_edit, self.comment_openai_key_edit)
+        self.openai_text_model_edit.textChanged.connect(self._changed)
 
         grid = group(
             "custom", "其他大模型",
@@ -1782,6 +1819,8 @@ class MainWindow(QMainWindow):
         cfg["openai_key"] = self.openai_key_edit.text().strip()
         cfg["openai_url"] = self.openai_url_edit.text().strip()
         cfg["openai_model"] = self.openai_model_edit.text().strip()
+        cfg["openai_text_model"] = self.openai_text_model_edit.text().strip()
+        cfg["voice_backup_provider"] = self.voice_backup_box.currentData() or ""
         cfg["mic_sensitivity"] = self.sensitivity_box.currentData() or "standard"
         cfg["tiktok_username"] = self.username_edit.text().strip().lstrip("@")
         cfg["text_model"] = self.text_model_edit.text().strip() or "qwen3.5-flash"
@@ -1825,6 +1864,7 @@ class MainWindow(QMainWindow):
         self._update_glossary_count()
         self._update_usage()  # 单价或地域改了，费用估算马上跟着变
         self._update_translate_status()
+        self.engine.update_settings(cfg)  # 备用服务的选择和账号，切换时用最新的
         # 弹幕翻译：不用断开，直接换用新设置
         if self.comment_engine.is_running():
             self.comment_engine.update_cfg(cfg)
@@ -2005,6 +2045,7 @@ class MainWindow(QMainWindow):
         self.latency_label.setText("")
         self._applied_session = session_signature(cfg)
         self.engine.set_passthrough(self.passthrough_btn.isChecked())
+        self._clear_alarm("failover")
         self.engine.start(cfg)
         self._set_running_ui(True)
 
@@ -2211,6 +2252,13 @@ class MainWindow(QMainWindow):
 
     def _on_notice(self, message: str) -> None:
         self.status_label.setText(message)
+
+    def _on_failed_over(self, backup: str, message: str) -> None:
+        """The primary voice provider failed and the backup took over: keep
+        the red bar up (it is not cleared when translation recovers) so the
+        switch is noticed, and show which service is translating now."""
+        self._raise_alarm("failover", message + "停止翻译后，下次开始仍先用主服务。")
+        self.voice_label.setText(f"正在使用备用服务：{voice_providers.NAMES.get(backup, backup)}")
 
     def _on_text(self, side: str, text: str, final: bool) -> None:
         view, partial = (self.src_view, self.src_partial) if side == "src" else (self.tgt_view, self.tgt_partial)

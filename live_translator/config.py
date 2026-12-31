@@ -36,6 +36,9 @@ DEFAULTS: dict = {
     "openai_key": "",
     "openai_url": "",  # 留空 = 官方地址
     "openai_model": "",  # 留空 = gpt-realtime-translate
+    "openai_text_model": "",  # 弹幕用 GPT 翻译时的模型，留空 = comments.OPENAI_TEXT_MODEL
+    # 语音翻译的备用服务：主服务连不上（出错或断开超过 10 秒）时自动换成它。"" = 不用备用
+    "voice_backup_provider": "",
     "phrases": [],  # 快捷话：[{"id": 文件名, "zh": 中文, "en": 英文}]，声音存在数据文件夹的 phrases 里
     "alert_sound": True,  # 直播中断线时响提示音
     "mic_boost": 1.0,  # 麦克风声音放大倍数（发给翻译前先放大）

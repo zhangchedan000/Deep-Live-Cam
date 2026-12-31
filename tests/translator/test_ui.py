@@ -19,6 +19,10 @@ class StubEngine:
         self.passthrough = None
         self.started_with = None
         self.reconfigured_with = None
+        self._settings = {}
+
+    def update_settings(self, cfg):
+        self._settings = dict(cfg)
 
     def is_running(self):
         return self.running
@@ -435,3 +439,29 @@ def test_confirmed_voice_is_shown_and_mismatch_is_flagged(window):
     assert "没有写它采用了哪个" in w.voice_label.text()
     w._on_status("stopped", "已停止")
     assert w.voice_label.text() == ""
+
+
+def test_openai_key_is_shared_by_voice_and_comments_and_backup_is_saved(window):
+    window.comment_openai_key_edit.setText("sk-shared")
+    assert window.openai_key_edit.text() == "sk-shared"
+    window.openai_key_edit.setText("sk-other")
+    assert window.comment_openai_key_edit.text() == "sk-other"
+    window.voice_backup_box.setCurrentIndex(window.voice_backup_box.findData("openai"))
+    window.openai_text_model_edit.setText("gpt-x")
+    window._autosave()
+    saved = config.load()
+    assert saved["openai_key"] == "sk-other" and saved["voice_backup_provider"] == "openai"
+    assert saved["openai_text_model"] == "gpt-x"
+    assert window.engine._settings["voice_backup_provider"] == "openai"
+    # The live page's model picker and the settings picker stay in step.
+    window.live_provider_box.setCurrentIndex(window.live_provider_box.findData("openai"))
+    assert window.voice_provider_box.currentData() == "openai"
+    window.voice_provider_box.setCurrentIndex(window.voice_provider_box.findData("aliyun"))
+    assert window.live_provider_box.currentData() == "aliyun"
+
+
+def test_failover_keeps_a_red_bar_until_the_next_start(window):
+    window._on_failed_over("openai", "阿里云 连不上，已自动切换到备用的 OpenAI。")
+    assert "failover" in window._alarms and "备用" in window.voice_label.text()
+    window._clear_alarm("voice")
+    assert "failover" in window._alarms
