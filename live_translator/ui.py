@@ -344,6 +344,47 @@ class MainWindow(QMainWindow):
     def comments_connected(self) -> bool:
         return self.comment_engine.is_running()
 
+    def live_config(self) -> dict:
+        """The settings as they are in the controls right now (not yet saved, maybe)."""
+        return dict(self._collect())
+
+    def device_names(self) -> tuple[list[str], list[str]]:
+        inputs, outputs = audio.list_devices()
+        return [d["name"] for d in inputs], [d["name"] for d in outputs]
+
+    def set_audio_devices(self, input_device: str | None = None, output_device: str | None = None,
+                          monitor_device: str | None = None) -> None:
+        """Select devices in the controls and save, as if the user had picked them."""
+        for box, name in ((self.input_box, input_device), (self.output_box, output_device),
+                          (self.monitor_box, monitor_device)):
+            if name is None:
+                continue
+            index = box.findData(name)
+            if index < 0:
+                box.addItem(name, name)
+                index = box.count() - 1
+            box.setCurrentIndex(index)
+        self._update_output_hint()
+        self._autosave()
+
+    def voice_problem(self) -> str:
+        return voice_providers.problem(self._collect())
+
+    def comment_problem(self) -> str:
+        cfg = self._collect()
+        source = engine_mod.comment_source_of(cfg)
+        has_name = bool((cfg.get("tiktok_username") or "").strip().lstrip("@"))
+        if not has_name and source == "auto" and not screen_ocr.valid_region(cfg.get("ocr_region")):
+            return ""  # comments are optional
+        problem = engine_mod.comment_source_problem(cfg)
+        if problem:
+            return problem
+        if source == "auto" and not screen_ocr.valid_region(cfg.get("ocr_region")):
+            return "建议点「框选弹幕区域」框一下直播软件的评论区：TikTok 直连连不上时会自动改用屏幕识别。"
+        if cfg.get("comment_provider") == "google_free" and not cfg.get("comment_fallback"):
+            return "弹幕翻译用的是免费谷歌翻译，国内网络可能连不上，建议设一个备用翻译。"
+        return ""
+
     def start_translation(self) -> None:
         if not self.engine.is_running() and self.start_btn.isEnabled():
             self._toggle_run()

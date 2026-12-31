@@ -706,6 +706,10 @@ class MainWindow(QMainWindow):
         self.btn_stop_all = QPushButton("全部停止")
         self.btn_stop_all.setToolTip("停止换脸、语音翻译和弹幕")
         self.btn_stop_all.clicked.connect(self._on_stop_all)
+        self.btn_connect = QPushButton("对接直播软件")
+        self.btn_connect.setToolTip("开播前检查，以及 TikTok LIVE Studio、OBS 等直播软件里该怎么选摄像头和麦克风")
+        self.btn_connect.clicked.connect(self.show_live_connect)
+        bar.addWidget(self.btn_connect)
         bar.addWidget(self.btn_go_live)
         bar.addWidget(self.btn_stop_all)
         outer.addWidget(bar_holder)
@@ -956,7 +960,62 @@ class MainWindow(QMainWindow):
         else:
             self._set_pill(self.pill_vcam, "虚拟摄像头", "fatal", "不可用")
 
+    # ------------------------------------------------------------ live software
+    def live_checks(self) -> list:
+        """What to look at before going live, each wrong setting with a one-click fix."""
+        from modules import components, live_connect
+
+        translator = self._translator
+        cfg = translator.live_config() if translator is not None else None
+        inputs, outputs = translator.device_names() if translator is not None else ([], [])
+        checks = live_connect.run_checks(
+            source_face=modules.globals.source_path or "",
+            virtual_camera=bool(modules.globals.virtual_camera),
+            vcam_installed=components.obs_vcam_installed(),
+            translator_on=translator is not None,
+            cable_installed=components.vbcable_installed(),
+            cfg=cfg,
+            inputs=inputs,
+            outputs=outputs,
+            voice_problem=translator.voice_problem() if translator is not None else "",
+            comment_problem=translator.comment_problem() if translator is not None else "",
+        )
+        cable_in = next((o for o in outputs if o.startswith(live_connect.CABLE_IN)), "")
+        fixes = {
+            "打开": self._fix_virtual_camera,
+            f"改成 {live_connect.CABLE_IN}": lambda: translator.set_audio_devices(output_device=cable_in),
+            "换成真麦克风": lambda: translator.set_audio_devices(input_device=live_connect.pick_microphone(inputs)),
+            "换成已接上的麦克风": lambda: translator.set_audio_devices(
+                input_device=live_connect.pick_microphone(inputs)),
+            "关掉监听": lambda: translator.set_audio_devices(monitor_device=""),
+        }
+        for check in checks:
+            if check.fix:
+                check.action = fixes.get(check.fix)
+        return checks
+
+    def _fix_virtual_camera(self) -> None:
+        self.sw_virtual_camera.setChecked(True)
+        modules.globals.virtual_camera = True
+        save_switch_states()
+        if _live_running():  # the camera output is set up when Live starts
+            self._stop_live()
+            QTimer.singleShot(300, self._on_live)
+
+    def show_live_connect(self, go_live: bool = False) -> bool:
+        from modules.live_connect_ui import LiveConnectDialog
+
+        dialog = LiveConnectDialog(self, self.live_checks, go_live=go_live)
+        self._live_connect_dialog = dialog
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        self._live_connect_dialog = None
+        return accepted
+
     def _on_go_live(self) -> None:
+        from modules import live_connect
+
+        if live_connect.blocking(self.live_checks()) and not self.show_live_connect(go_live=True):
+            return
         if not _live_running():
             self._on_live()
         if self._translator is not None:

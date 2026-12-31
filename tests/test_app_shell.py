@@ -316,6 +316,7 @@ def test_go_live_starts_everything_and_stop_all_stops_it(data_dir, monkeypatch):
 
     try:
         window._translator = None
+        monkeypatch.setattr(window, "live_checks", lambda: [])
         monkeypatch.setattr(window, "_on_live", lambda: calls.append("face on"))
         monkeypatch.setattr(window, "_stop_live", lambda: calls.append("face off"))
         window._translator = FakeTranslator()

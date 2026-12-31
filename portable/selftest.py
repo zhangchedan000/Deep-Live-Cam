@@ -84,6 +84,13 @@ def main() -> int:
             raise RuntimeError(f"translator failed: {window._translator_error}")
         if not window.translator_area.isAncestorOf(window._translator.start_btn):
             raise RuntimeError("translator controls are not on the live page")
+        checks = window.live_checks()  # registry lookups and the translator's devices, on real Windows
+        print("live checks:", [(c.level, c.text[:30]) for c in checks])
+        from modules import live_connect
+        from modules.live_connect_ui import LiveConnectDialog
+
+        print("streaming apps:", [(s.name, bool(s.exe)) for s in live_connect.detect()])
+        LiveConnectDialog(window, window.live_checks).deleteLater()
         window.tabs.setCurrentIndex(2)
         ui._APP.processEvents()
         window._shutdown_translator()
