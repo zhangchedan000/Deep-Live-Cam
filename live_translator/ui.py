@@ -385,7 +385,7 @@ class MainWindow(QMainWindow):
         if problem:
             return problem
         if source == "auto" and not screen_ocr.valid_region(cfg.get("ocr_region")):
-            return "建议点「框选弹幕区域」框一下直播软件的评论区：TikTok 直连连不上时会自动改用屏幕识别。"
+            return "建议在「弹幕设置」里点「框选弹幕区域」框一下直播软件的评论区：TikTok 直连连不上时会自动改用屏幕识别。"
         if cfg.get("comment_provider") == "google_free" and not cfg.get("comment_fallback"):
             return "弹幕翻译用的是免费谷歌翻译，国内网络可能连不上，建议设一个备用翻译。"
         return ""
@@ -767,9 +767,21 @@ class MainWindow(QMainWindow):
         self.comment_btn.setObjectName("accent")
         self.comment_btn.setCursor(Qt.PointingHandCursor)
         self.comment_btn.clicked.connect(self._toggle_comments)
+        # The setup rows (source, region, translation service) fold away, so
+        # during a stream the comment list gets the room.
+        self.comment_setup_btn = QPushButton("弹幕设置")
+        self.comment_setup_btn.setCheckable(True)
+        self.comment_setup_btn.setToolTip("弹幕来源、框选弹幕区域、弹幕翻译服务")
         row.addWidget(self.username_edit, 1)
         row.addWidget(self.comment_btn)
+        row.addWidget(self.comment_setup_btn)
         layout.addLayout(row)
+        self.comment_setup_box = QWidget()
+        setup_layout = QVBoxLayout(self.comment_setup_box)
+        setup_layout.setContentsMargins(0, 0, 0, 0)
+        setup_layout.setSpacing(6)
+        layout.addWidget(self.comment_setup_box)
+        self.comment_setup_btn.toggled.connect(self.comment_setup_box.setVisible)
 
         # 弹幕来源：TikTok 直连 / 屏幕识别 / 自动
         source_row = QHBoxLayout()
@@ -793,9 +805,9 @@ class MainWindow(QMainWindow):
         source_row.addWidget(QLabel("来源"))
         source_row.addWidget(self.comment_source_box, 1)
         source_row.addWidget(self.region_btn)
-        layout.addLayout(source_row)
+        setup_layout.addLayout(source_row)
         self.region_label = muted("")
-        layout.addWidget(self.region_label)
+        setup_layout.addWidget(self.region_label)
         self._update_region_label()
         # Without Windows' English OCR the Chinese engine reads English comments
         # poorly ("?" -> "Q", "l" -> "I"): offer to install it, one UAC click.
@@ -811,7 +823,7 @@ class MainWindow(QMainWindow):
         self.ocr_box.setLayout(ocr_row)
         ocr_row.setContentsMargins(0, 0, 0, 0)
         self.ocr_box.setVisible(sys.platform == "win32" and not screen_ocr.english_ocr_installed())
-        layout.addWidget(self.ocr_box)
+        setup_layout.addWidget(self.ocr_box)
         self._ocr_poll = QTimer(self)
         self._ocr_poll.timeout.connect(self._check_english_ocr)
 
@@ -868,7 +880,11 @@ class MainWindow(QMainWindow):
         provider_row = QHBoxLayout()
         provider_row.addWidget(QLabel("弹幕翻译服务"))
         provider_row.addWidget(self.quick_provider_box, 1)
-        layout.addLayout(provider_row)
+        setup_layout.addLayout(provider_row)
+        # open only while something still has to be set up
+        needs_setup = not (self.cfg.get("tiktok_username") or "").strip()
+        self.comment_setup_btn.setChecked(needs_setup)
+        self.comment_setup_box.setVisible(needs_setup)
         options.addWidget(self.only_questions)
         options.addStretch(1)
         options.addWidget(clear_subs)

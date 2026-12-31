@@ -1053,7 +1053,7 @@ class MainWindow(QMainWindow):
             return
         self._side_live = live
         total = max(self.side_split.height(), 760)
-        settings = int(total * (0.28 if live else 0.62))
+        settings = int(total * (0.25 if live else 0.6))
         self.side_split.setSizes([settings, total - settings])
 
     def _on_go_live(self) -> None:

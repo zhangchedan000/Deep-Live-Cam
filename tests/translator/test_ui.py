@@ -465,3 +465,15 @@ def test_failover_keeps_a_red_bar_until_the_next_start(window):
     assert "failover" in window._alarms and "备用" in window.voice_label.text()
     window._clear_alarm("voice")
     assert "failover" in window._alarms
+
+
+def test_comment_setup_rows_fold_away(window):
+    """A fresh install has no username: setup open. The button folds it either way."""
+    assert window.comment_setup_btn.isChecked() == (not window.cfg.get("tiktok_username"))
+    window.comment_setup_btn.setChecked(False)
+    assert window.comment_setup_box.isHidden()
+    assert window.comment_setup_box.isAncestorOf(window.region_btn)
+    assert window.comment_setup_box.isAncestorOf(window.quick_provider_box)
+    assert not window.comment_setup_box.isAncestorOf(window.comment_view)
+    window.comment_setup_btn.setChecked(True)
+    assert not window.comment_setup_box.isHidden()
