@@ -977,10 +977,14 @@ class MainWindow(QMainWindow):
             preview.close()
 
     def _on_preview_closed(self) -> None:
-        preview = self.sender()
-        if isinstance(preview, QWidget):
-            preview.setParent(None)
-            preview.deleteLater()
+        # Runs from inside the preview's own closeEvent: only hide it now and
+        # delete it once that event has returned. Reparenting it here would
+        # turn it into a native top-level window mid-close.
+        preview = self._preview
+        if preview is not None:
+            preview.hide()
+            layout = self.preview_host.layout()
+            QTimer.singleShot(0, lambda p=preview: (layout.removeWidget(p), p.deleteLater()))
         self._preview = None
         self.preview_placeholder.show()
         self._update_live_status()
