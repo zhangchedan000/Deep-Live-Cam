@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import copy
-import json
 import os
 from pathlib import Path
 
-from . import APP_NAME
+from . import APP_NAME, safe_json
 
 DEFAULTS: dict = {
     # 账号
@@ -230,7 +229,7 @@ def load(path: Path | None = None) -> dict:
     cfg = copy.deepcopy(DEFAULTS)
     p = path or config_path()
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = safe_json.read(p)
         if isinstance(data, dict):
             for key in DEFAULTS:
                 if key not in data:
@@ -254,9 +253,7 @@ def save(cfg: dict, path: Path | None = None) -> None:
     p = path or config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     data = {key: cfg.get(key, DEFAULTS[key]) for key in DEFAULTS}
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(p)
+    safe_json.write(p, data, ensure_ascii=False, indent=2)
 
 
 def clean_glossary(rows) -> list[list[str]]:

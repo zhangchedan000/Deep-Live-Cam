@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 
 import modules.globals
 import modules.metadata
+from live_translator import safe_json
 from modules import app_settings, appdata, live_assist
 from modules.capturer import get_video_frame, get_video_frame_total
 from modules.face_analyser import (
@@ -354,16 +355,16 @@ def save_switch_states():
         "source_path": modules.globals.source_path,
     }
     try:
-        with open(appdata.path("switch_states.json"), "w") as f:
-            json.dump(state, f)
+        safe_json.write(appdata.path("switch_states.json"), state)
     except OSError:
         pass
 
 
 def load_switch_states():
     try:
-        with open(appdata.path("switch_states.json"), "r") as f:
-            state = json.load(f)
+        state = safe_json.read(appdata.path("switch_states.json"))
+        if not isinstance(state, dict):
+            return
         modules.globals.keep_fps = state.get("keep_fps", True)
         modules.globals.keep_audio = state.get("keep_audio", True)
         modules.globals.keep_frames = state.get("keep_frames", False)

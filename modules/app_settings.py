@@ -8,11 +8,10 @@ cannot be decrypted there.
 from __future__ import annotations
 
 import base64
-import json
-import os
 import sys
 from typing import Any, Dict
 
+from live_translator import safe_json
 from modules import appdata
 
 FILE_NAME = "app_settings.json"
@@ -35,25 +34,18 @@ def _file() -> str:
 
 def load() -> Dict[str, Any]:
     data = dict(DEFAULTS)
-    try:
-        with open(_file(), "r", encoding="utf-8") as handle:
-            stored = json.load(handle)
-        if isinstance(stored, dict):
-            for key, default in DEFAULTS.items():
-                value = stored.get(key, default)
-                if type(value) is type(default):  # bool is not taken for int
-                    data[key] = value
-    except (OSError, ValueError):
-        pass
+    stored = safe_json.read(_file())
+    if isinstance(stored, dict):
+        for key, default in DEFAULTS.items():
+            value = stored.get(key, default)
+            if type(value) is type(default):  # bool is not taken for int
+                data[key] = value
     data["vcam_delay_ms"] = max(0, min(3000, int(data["vcam_delay_ms"])))
     return data
 
 
 def save(data: Dict[str, Any]) -> None:
-    tmp = _file() + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({k: data.get(k, v) for k, v in DEFAULTS.items()}, handle, ensure_ascii=False, indent=2)
-    os.replace(tmp, _file())
+    safe_json.write(_file(), {k: data.get(k, v) for k, v in DEFAULTS.items()}, ensure_ascii=False, indent=2)
 
 
 def update(**changes: Any) -> Dict[str, Any]:
