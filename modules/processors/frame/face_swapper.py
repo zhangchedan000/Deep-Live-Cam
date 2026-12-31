@@ -279,10 +279,43 @@ def pre_start() -> bool:
     return True
 
 
+def reset_face_swapper() -> None:
+    """Drop the loaded swap model so the next get_face_swapper() loads the
+    one modules.globals.swap_model names."""
+    global FACE_SWAPPER
+    with THREAD_LOCK:
+        FACE_SWAPPER = None
+        with _cuda_graph_lock:
+            _cuda_graph_session.update(
+                session=None, io_binding=None, ort_input=None, ort_latent=None, recorded=False
+            )
+
+
+def _load_alternative_swapper() -> Any:
+    """The HyperSwap/Ghost model chosen in the UI, or None for inswapper."""
+    from modules import swap_models
+
+    key = getattr(modules.globals, "swap_model", swap_models.INSWAPPER)
+    if key == swap_models.INSWAPPER or key not in swap_models.MODELS:
+        return None
+    if not swap_models.is_downloaded(key):
+        update_status(f"Swap model {key} is not downloaded yet; using inswapper.", NAME)
+        return None
+    try:
+        swapper = swap_models.OnnxSwapper(key, modules.globals.execution_providers)
+    except Exception as e:
+        update_status(f"Error loading swap model {key}: {e}; using inswapper.", NAME)
+        return None
+    update_status(f"Face swapper model loaded: {key}", NAME)
+    return swapper
+
+
 def get_face_swapper() -> Any:
     global FACE_SWAPPER
 
     with THREAD_LOCK:
+        if FACE_SWAPPER is None:
+            FACE_SWAPPER = _load_alternative_swapper()
         if FACE_SWAPPER is None:
             # Prefer FP16 on GPUs with Tensor Cores (Turing+) — half the
             # memory bandwidth, faster inference.  Fall back to FP32 for
@@ -716,7 +749,7 @@ class AsyncLiveSwapper:
         self._lock = threading.Lock()
         # Bumped by clear(); a result from an older generation is dropped.
         self._generation = 0
-        self._result: Optional[Tuple[Face, np.ndarray]] = None
+        self._result: Optional[Tuple[Face, np.ndarray, Any]] = None
         # Eye center and inter-ocular distance of the previous target.
         self._last_eyes: Optional[Tuple[np.ndarray, float]] = None
         self._thread = threading.Thread(
@@ -747,7 +780,10 @@ class AsyncLiveSwapper:
 
         try:
             kps = np.asarray(target_face.kps, dtype=np.float32)
-            aimg, M = face_align.norm_crop2(frame, kps, face_swapper.input_size[0])
+            if hasattr(face_swapper, "align"):
+                aimg, M = face_swapper.align(frame, kps)
+            else:
+                aimg, M = face_align.norm_crop2(frame, kps, face_swapper.input_size[0])
         except Exception as e:
             print(f"Error during face swap: {e}")
             return frame
@@ -759,8 +795,9 @@ class AsyncLiveSwapper:
             result = self._result
         _put_latest(self._jobs, job)
 
-        # A result made for a previous source image must not be pasted.
-        if result is None or result[0] is not source_face:
+        # A result made for a previous source image, or by a swap model that
+        # has since been replaced, must not be pasted.
+        if result is None or result[0] is not source_face or result[2] is not face_swapper:
             return frame
         return paste_swapped_face(frame, result[1], M, target_face)
 
@@ -817,7 +854,9 @@ class AsyncLiveSwapper:
                 if generation == self._generation:
                     # After a failed inference show the unswapped frame, as
                     # swap_face() does, instead of freezing the last result.
-                    self._result = None if bgr_fake is None else (source_face, bgr_fake)
+                    self._result = (
+                        None if bgr_fake is None else (source_face, bgr_fake, face_swapper)
+                    )
 
 
 def _put_latest(jobs: queue.Queue, job: Any) -> None:
@@ -839,6 +878,11 @@ def _swap_aligned_face(face_swapper: Any, source_face: Face, aimg: np.ndarray) -
     Mirrors insightface 0.7.3's aligned-face path (blob, emap projection,
     session.run); keep this in step if the pinned insightface version changes.
     """
+    if hasattr(face_swapper, "swap_aligned"):
+        if any("DmlExecutionProvider" in p for p in modules.globals.execution_providers):
+            with modules.globals.dml_lock:
+                return face_swapper.swap_aligned(source_face, aimg)
+        return face_swapper.swap_aligned(source_face, aimg)
     blob = cv2.dnn.blobFromImage(
         aimg,
         1.0 / face_swapper.input_std,

@@ -328,6 +328,7 @@ def save_switch_states():
         "many_faces": modules.globals.many_faces,
         "map_faces": modules.globals.map_faces,
         "poisson_blend": modules.globals.poisson_blend,
+        "swap_model": modules.globals.swap_model,
         "color_correction": modules.globals.color_correction,
         "nsfw_filter": modules.globals.nsfw_filter,
         "live_mirror": modules.globals.live_mirror,
@@ -362,6 +363,10 @@ def load_switch_states():
         modules.globals.many_faces = state.get("many_faces", False)
         modules.globals.map_faces = state.get("map_faces", False)
         modules.globals.poisson_blend = state.get("poisson_blend", False)
+        from modules import swap_models
+        swap_model = state.get("swap_model", swap_models.INSWAPPER)
+        valid = {key for key, _label in swap_models.CHOICES}
+        modules.globals.swap_model = swap_model if swap_model in valid else swap_models.INSWAPPER
         modules.globals.color_correction = state.get("color_correction", False)
         modules.globals.nsfw_filter = state.get("nsfw_filter", False)
         modules.globals.live_mirror = state.get("live_mirror", False)
@@ -546,6 +551,11 @@ class _MediaLabel(QLabel):
         bounds.setTop(bounds.center().y() + 10)
         painter.drawText(bounds, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop |
                          Qt.TextFlag.TextWordWrap, self._placeholder)
+
+
+class _SwapModelSignals(QObject):
+    progress = Signal(int, int)
+    finished = Signal(str, str)  # model key, error text ("" on success)
 
 
 class _ComboBox(QComboBox):
@@ -810,6 +820,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(card)
         grid = QGridLayout()
         grid.setVerticalSpacing(5)
+        layout.addLayout(self._build_swap_model_row())
         layout.addLayout(grid)
 
         self.sw_map_faces = _Switch(
@@ -845,6 +856,100 @@ class MainWindow(QMainWindow):
             display=lambda n: f"{n / 10:.1f}",
         )
         return card
+
+    def _build_swap_model_row(self) -> QHBoxLayout:
+        from modules import swap_models
+
+        row = QHBoxLayout()
+        label = QLabel(_("Swap model"))
+        label.setMinimumWidth(85)
+        row.addWidget(label)
+        self.cb_swap_model = _ComboBox()
+        label.setBuddy(self.cb_swap_model)
+        for key, text in swap_models.CHOICES:
+            self.cb_swap_model.addItem(_(text), key)
+            model = swap_models.MODELS.get(key)
+            if model is not None:
+                index = self.cb_swap_model.count() - 1
+                self.cb_swap_model.setItemData(
+                    index, _("Licence:") + " " + model.licence, Qt.ToolTipRole
+                )
+        self._select_swap_model(modules.globals.swap_model)
+        self.cb_swap_model.setToolTip(_(
+            "InSwapper is the original 128px model. HyperSwap swaps at 256px "
+            "for sharper skin, teeth and glasses at the same speed; it is "
+            "downloaded once (about 400 MB) when you first choose it."
+        ))
+        self.cb_swap_model.currentIndexChanged.connect(self._on_swap_model_change)
+        row.addWidget(self.cb_swap_model, 1)
+        self._swap_signals = _SwapModelSignals()
+        self._swap_signals.progress.connect(self._on_swap_model_progress)
+        self._swap_signals.finished.connect(self._on_swap_model_downloaded)
+        return row
+
+    def _select_swap_model(self, key: str) -> None:
+        index = self.cb_swap_model.findData(key)
+        self.cb_swap_model.blockSignals(True)
+        self.cb_swap_model.setCurrentIndex(max(index, 0))
+        self.cb_swap_model.blockSignals(False)
+
+    def _on_swap_model_change(self, index: int) -> None:
+        from modules import swap_models
+
+        key = self.cb_swap_model.itemData(index)
+        if key == modules.globals.swap_model:
+            return
+        if swap_models.is_downloaded(key):
+            self._apply_swap_model(key)
+            return
+        megabytes = round(swap_models.download_size(key) / 1e6)
+        answer = QMessageBox.question(
+            self, _("Swap model"),
+            _("This model needs a one-time download of about {mb} MB. Download it now?").format(
+                mb=megabytes
+            ),
+        )
+        if answer != QMessageBox.Yes:
+            self._select_swap_model(modules.globals.swap_model)
+            return
+        self.cb_swap_model.setEnabled(False)
+        signals = self._swap_signals
+
+        def work() -> None:
+            try:
+                swap_models.download(key, lambda done, total: signals.progress.emit(done, total))
+            except Exception as exc:  # InstallError carries a Chinese message
+                signals.finished.emit(key, str(exc) or repr(exc))
+                return
+            signals.finished.emit(key, "")
+
+        threading.Thread(target=work, name="DLC.SWAP-MODEL-DOWNLOAD", daemon=True).start()
+
+    def _on_swap_model_progress(self, done: int, total: int) -> None:
+        percent = int(done * 100 / total) if total else 0
+        _emit_status(_("Downloading swap model...") + f" {percent}%  ({done >> 20}/{total >> 20} MB)")
+
+    def _on_swap_model_downloaded(self, key: str, error: str) -> None:
+        self.cb_swap_model.setEnabled(True)
+        if error:
+            self._select_swap_model(modules.globals.swap_model)
+            _emit_status(_("Swap model download failed"))
+            QMessageBox.warning(self, _("Swap model"), error)
+            return
+        self._apply_swap_model(key)
+
+    def _apply_swap_model(self, key: str) -> None:
+        from modules.processors.frame import face_swapper
+
+        modules.globals.swap_model = key
+        self._select_swap_model(key)
+        save_switch_states()
+        face_swapper.reset_face_swapper()
+        # Load it now so a running live preview picks it up within a moment.
+        threading.Thread(
+            target=face_swapper.get_face_swapper, name="DLC.SWAP-MODEL-LOAD", daemon=True
+        ).start()
+        _emit_status(_("Swap model switched:") + " " + self.cb_swap_model.currentText())
 
     def _style_opacity(self, percent: int) -> None:
         color = QColor.fromHsv(round(122 * percent / 100), 145, 207).name()
