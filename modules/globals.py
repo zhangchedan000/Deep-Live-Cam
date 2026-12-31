@@ -47,7 +47,7 @@ camera_input_combobox: Any | None = None # Placeholder for UI element if needed
 webcam_preview_running: bool = False
 show_fps: bool = False
 live_async_swap: bool = False    # Run the swap model off the live loop (see AsyncLiveSwapper)
-virtual_camera: bool = False     # Also send live frames to a system virtual camera
+virtual_camera: bool = True      # Also send live frames to a system virtual camera (streaming needs it)
 ai_label: bool = False           # Draw an "AI Avatar" label on the live picture
 vcam_delay_ms: int = 0           # Lip-sync delay of the virtual camera (app_settings)
 

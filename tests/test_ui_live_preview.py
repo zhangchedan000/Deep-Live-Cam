@@ -67,6 +67,7 @@ class CloseEventShutdownTest(unittest.TestCase):
     def test_close_event_leaves_no_running_worker(self):
         modules.globals.source_path = None
         modules.globals.map_faces = False
+        modules.globals.virtual_camera = False
         with patch.object(ui, "VideoCapturer", _StubCapture), \
              patch.object(ui, "get_frame_processors_modules", lambda *_: []), \
              patch.object(ui, "detect_one_face_fast", lambda *_: None), \
@@ -121,6 +122,7 @@ class EmbeddedPreviewTest(unittest.TestCase):
         self._stubs()
         modules.globals.source_path = None
         modules.globals.map_faces = False
+        modules.globals.virtual_camera = False
         _StubCapture.read_delay = 0.01
         self.addCleanup(setattr, _StubCapture, "read_delay", 0.3)
         host = QWidget()

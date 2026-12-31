@@ -406,7 +406,7 @@ def load_switch_states():
                 pass
         if state.get("det_size") in (160, 320, 640):
             modules.globals.det_size = int(state["det_size"])
-        modules.globals.virtual_camera = bool(state.get("virtual_camera", False))
+        modules.globals.virtual_camera = bool(state.get("virtual_camera", True))
         modules.globals.ai_label = bool(state.get("ai_label", False))
         # Reopen the last source face, so a daily live start is one click.
         source = state.get("source_path")

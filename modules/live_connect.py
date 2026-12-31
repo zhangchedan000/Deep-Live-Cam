@@ -58,7 +58,7 @@ SOFTWARE = (
         ),
     ),
     Software(
-        "douyin", "抖音直播伴侣 / 快手直播伴侣", ("直播伴侣",), "",
+        "douyin", "抖音/快手直播伴侣", ("直播伴侣",), "",
         (
             f"添加素材 → 摄像头，选择「{VCAM_NAME}」。",
             f"麦克风选择「{CABLE_OUT} (VB-Audio Virtual Cable)」。",

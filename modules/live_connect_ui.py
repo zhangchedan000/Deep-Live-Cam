@@ -35,7 +35,7 @@ class LiveConnectDialog(QDialog):
                  software: list[Software] | None = None):
         super().__init__(parent)
         self.setWindowTitle("开播前检查" if go_live else "对接直播软件")
-        self.resize(760, 620)
+        self.resize(880, 640)
         self._checks_fn = checks_fn
         self.software = software if software is not None else live_connect.detect()
         layout = QVBoxLayout(self)
@@ -162,5 +162,7 @@ class LiveConnectDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # follow the dark theme instead of the default white viewport
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         scroll.setWidget(page)
         return scroll
